@@ -18,7 +18,32 @@ function Find-Python {
 
 Step 'Checking Python 3.11 or newer'
 $py = Find-Python
-if (-not $py) { throw 'Python 3.11+ was not found. Install it from https://www.python.org/downloads/ (tick "Add python.exe to PATH") and run this again.' }
+if (-not $py) {
+    Step 'Installing Python 3.11'
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        winget install --id Python.Python.3.11 --exact --source winget --scope machine --silent --accept-package-agreements --accept-source-agreements
+        if ($LASTEXITCODE -ne 0) {
+            winget install --id Python.Python.3.11 --exact --source winget --scope user --silent --accept-package-agreements --accept-source-agreements
+        }
+    } else {
+        $installer = Join-Path $env:TEMP 'python-3.11-installer.exe'
+        $arch = if ([Environment]::Is64BitOperatingSystem) { 'amd64' } else { 'win32' }
+        $url = "https://www.python.org/ftp/python/3.11.9/python-3.11.9-$arch.exe"
+        Invoke-WebRequest -Uri $url -OutFile $installer
+        & $installer /quiet InstallAllUsers=0 PrependPath=1 IncludeLauncher=1 Include_test=0
+        Remove-Item $installer -ErrorAction SilentlyContinue
+    }
+
+    # Refresh PATH in the current PowerShell session so py.exe / python.exe are visible
+    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $env:Path = "$machinePath;$userPath"
+
+    $py = Find-Python
+    if (-not $py) {
+        throw 'Python 3.11 install did not finish cleanly. Install it from https://www.python.org/downloads/ (tick "Add python.exe to PATH") and run this script again.'
+    }
+}
 $pyExe = $py[0]; $pyArgs = @(); if ($py.Length -gt 1) { $pyArgs = $py[1..($py.Length-1)] }
 
 Step 'Backend environment (about 2 minutes the first time)'
