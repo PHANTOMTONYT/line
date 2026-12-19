@@ -31,6 +31,9 @@ if (-not (Test-Path 'desktop\.venv\Scripts\python.exe')) { & $pyExe @pyArgs -m v
 & desktop\.venv\Scripts\python.exe -m pip install --quiet --upgrade pip
 & desktop\.venv\Scripts\python.exe -m pip install --quiet -r desktop\requirements.txt
 
+Step 'Browser for the browser agent (Playwright Chromium, about 170 MB)'
+& backend\.venv\Scripts\python.exe -m playwright install chromium
+
 Step 'Settings file'
 if (-not (Test-Path '.env')) { Copy-Item '.env.example' '.env'; Write-Host 'Created .env. You will paste your keys inside the app (You > API keys); nothing to edit by hand.' }
 else { Write-Host '.env already exists, left as it is.' }
