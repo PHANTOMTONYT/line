@@ -386,7 +386,9 @@ async def run(text: str, *, device: str = "", session_id: str | None = None, tas
                         actor="agent", task_id=task_id, session_id=session_id)
             return {"reply": (msg.content or "").strip(), "tools": used, "steps": step, "halted": ""}
         messages.append({"role": "assistant", "content": msg.content, "tool_calls": [
-            {"id": c.id, "type": "function", "function": {"name": c.function.name, "arguments": c.function.arguments}}
+            # model_extra carries Gemini's thought_signature (extra_content); without it the next call is a 400
+            {**(getattr(c, "model_extra", None) or {}),
+             "id": c.id, "type": "function", "function": {"name": c.function.name, "arguments": c.function.arguments}}
             for c in msg.tool_calls]})
 
         async def one(c):
