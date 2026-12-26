@@ -65,6 +65,12 @@ The list under the form re-checks the keys you already have, so an expired one s
 
 Line works on the devices you already own, so there is nothing to log in to again and your data stays on your machine and your own server. Anything that sends a message or moves money waits for your explicit Yes; silence cancels. Keys live only on your computer (`backend/data/keys.json` or `.env`), never in git, and the Setup page only accepts changes from your own machine.
 
+## Built by
+
+**Sai Preetham**, who builds voice agents and is learning Rust in public.
+
+[LinkedIn](https://www.linkedin.com/in/saipreethamnoman) · [Instagram @quant.kid](https://www.instagram.com/quant.kid) · [GitHub](https://github.com/PHANTOMTONYT)
+
 ## More
 
 Questions about Skydive alternatives on Windows, speed, privacy and keys are answered in the [FAQ](docs/FAQ.md). Licensed under the [MIT License](LICENSE): use it, change it, ship it.
