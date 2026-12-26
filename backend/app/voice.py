@@ -10,12 +10,12 @@ import re
 import base64
 import json
 import logging
-from collections import Counter
+from collections import Counter, OrderedDict
 
 import httpx
 from openai import AsyncOpenAI, OpenAIError
 
-from . import lang, memory, names
+from . import lang, memory, names, vocab
 from .config import settings
 from .persona import STT_PROMPT, TTS_STYLE
 
@@ -69,14 +69,16 @@ def configured() -> bool:
 
 
 # Words this assistant hears all day. STT confuses short ones ("mails" heard as "minutes"), so they always go in as hints.
-ASSISTANT_TERMS = ["mails", "emails", "my last 5 mails", "inbox", "Gmail", "Hey Line", "Line", "YouTube", "GitHub", "Maps", "Calculator", "Groww",
-                   "Zomato", "WhatsApp", "calendar", "reminder", "latest video", "world news", "summarize"]
+# The full list (sites, launchable apps, instant.py's words, the owner's names) is built in vocab.py.
+ASSISTANT_TERMS = list(vocab.ASSISTANT_TERMS)
 
 
-def keyterms(limit: int = 30) -> list[str]:
-    """Hints for the speech recognizer: the assistant's own words only. Contact names were tried and removed: with hints the
-    recognizer invents text on silence (measured: 3 of 6 silent clips), and a long list of names came back as a "message"."""
-    return (list(ASSISTANT_TERMS) + list(settings.speech_names))[:limit]
+def keyterms(limit: int = vocab.MAX_TERMS) -> list[str]:
+    """Hints for the speech recognizer: every word Line has to hear right -- its own nouns, the sites it opens, the
+    apps it launches, instant.py's command words and the owner's names (vocab.py). The bar asked for no hints at all
+    until 22 Dec, which is why "YouTube" arrived as "the tube" and "Gmail" as "G means": the recogniser had never been
+    told those words exist. Kept to Sarvam's 50 terms of <= 64 characters."""
+    return vocab.terms(limit)
 
 
 def wav_stats(audio: bytes) -> tuple[float, float] | None:
@@ -119,8 +121,67 @@ def echoes_hints(text: str, terms: list[str]) -> bool:
     return hit / len(words) >= 0.6 and len(named) >= 3
 
 
+def _words(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", (text or "").lower(), flags=re.UNICODE)
+
+
+def echoes_said(text: str, said: str) -> bool:
+    """True when a transcript is a piece of what Line was saying when the clip was recorded -- its own voice coming back
+    through the microphone, not the person. A barge-in clip is captured while the speaker is still ringing, so this is the
+    case that matters: "YouTube." out of "I couldn't find the skip button" is Line, "no, the second one" is you."""
+    spoken, played = _words(text), _words(said)
+    if not spoken or not played:
+        return False
+    if len(spoken) == 1:                                        # one word: only a word of the sentence, and not a short one
+        return len(spoken[0]) >= 4 and spoken[0] in played
+    pairs = set(zip(played, played[1:]))
+    hits = sum(1 for pair in zip(spoken, spoken[1:]) if pair in pairs)
+    return hits / (len(spoken) - 1) >= 0.5
+
+
 async def transcribe(audio: bytes, filename: str, content_type: str, language: str | None = None,
-                     use_keyterms: bool = True, correct: bool | None = None, timeout: float = 45) -> dict:
+                     use_keyterms: bool = True, correct: bool | None = None, timeout: float = 45,
+                     *, talk_key: bool = False, followup: bool = False, echo_of: str | None = None) -> dict:
+    """Recognize the clip, then answer whether it was meant for Line at all (see speech_gate).
+
+    This is the one door every spoken request comes through (the bar, the phone, a live call), so the
+    addressed-to-agent judgement belongs here, next to the other noise filters, rather than in each caller. When the
+    sentence was not aimed at Line, `text` comes back empty -- no caller can act on it by accident -- and `heard`
+    keeps what was said so the bar can show it. `talk_key` (you held the talk key or turned the mic on by hand) and
+    "Hey Line" always pass; a clear command never waits for a model.
+
+    `echo_of` is what Line was saying out loud when the clip was recorded (a client talking over its own speaker).
+    A transcript that is a piece of that sentence is Line hearing itself, so it is dropped here -- before the gate,
+    with no text and no `heard` -- rather than being offered to the person as something they said."""
+    out = await _transcribe(audio, filename, content_type, language, use_keyterms, correct, timeout)
+    if out.get("text") and echo_of and echoes_said(out["text"], echo_of):
+        log.info("stt echo: %r is its own voice, not the person (playing %r)", out["text"][:60], echo_of[:60])
+        return {**out, "text": "", "heard": "", "echo": True}
+    if out.get("text"):
+        from . import speech_fix
+        heard = out["text"]
+        fixed, fixed_by = await speech_fix.repair(heard)
+        if fixed_by and fixed != heard:                  # keep what was heard, for the bar and the log
+            out["text"], out["fixed_from"], out["fixed_by"] = fixed, heard, fixed_by
+            log.info("speech fix (%s): %r -> %r", fixed_by, heard[:60], fixed[:60])
+        from . import speech_gate
+        verdict = await speech_gate.judge(out["text"], talk_key=talk_key, followup=followup)
+        out.update(verdict.as_dict())
+        if verdict.addressed:
+            log.info("speech gate: passed (%s, %.0f ms) | %r", verdict.by, verdict.ms, out["text"][:60])
+        else:
+            # Never silent: an offer is shown in the bar with one click, a drop is shown with the reason. Either way
+            # the sentence is kept in `heard` so the person can see what Line thought it heard.
+            log.info("speech gate: %s (%s, %.0f ms) | %r",
+                     "heard, not acted on yet" if verdict.offer else "not for Line",
+                     verdict.by, verdict.ms, out["text"][:60])
+            out["heard"] = out["text"]
+            out["text"] = ""
+    return out
+
+
+async def _transcribe(audio: bytes, filename: str, content_type: str, language: str | None = None,
+                      use_keyterms: bool = True, correct: bool | None = None, timeout: float = 45) -> dict:
     """Optionally use contact names as hints and correct recognized names locally."""
     correct = use_keyterms if correct is None else correct
     if not configured():
@@ -291,10 +352,68 @@ def _transcript(raw: str, language: str, probability: float | None, terms: int, 
     return out
 
 
+SPOKEN_LIMIT = 90           # what is said out loud: one short sentence. A 122-character reply cost the person 7.5 s of audio.
+
+
+def spoken_short(text: str, limit: int = SPOKEN_LIMIT) -> str:
+    """The one short sentence that gets spoken. The whole answer stays on screen (the client shows the session turn).
+
+    Speech is the slow channel: ~17 characters a second. A long answer is cut at its first sentence, or at a semicolon
+    or dash when the model wrote one long sentence, so the person hears the point and reads the detail."""
+    said = " ".join((text or "").split())
+    if len(said) <= limit:
+        return said
+    for piece in re.split(r"(?<=[.!?।])\s+|(?<=;)\s+|\s+[—–]\s+", said):
+        piece = piece.strip()
+        if piece and len(piece) <= limit:
+            return piece.rstrip(" ;,:") + ("." if piece[-1] in ";," else "")
+    return said[:limit].rsplit(" ", 1)[0].rstrip(",;:")
+
+
+_speech_cache: "OrderedDict[str, bytes]" = OrderedDict()
+SPEECH_CACHE = 48          # short clips, a few hundred KB each: the sentences of the last few answers
+
+
+def _cache_key(text: str, language: str | None) -> str:
+    return f"{settings.voice_provider}|{language or ''}|{text}"
+
+
+def cached(text: str, language: str | None) -> bytes | None:
+    hit = _speech_cache.get(_cache_key(text, language))
+    if hit is not None:
+        _speech_cache.move_to_end(_cache_key(text, language))
+    return hit
+
+
+async def warm(text: str, language: str | None) -> bytes | None:
+    """Synthesize in the background so the client's own /voice/speak for that sentence is answered from the cache at once.
+    Used the moment a sentence of the answer exists, while the rest of the turn is still running."""
+    text = (text or "").strip()
+    if not text or not configured():
+        return None
+    try:
+        return await speak(text, language)
+    except VoiceUnavailable:
+        return None
+
+
 async def speak(text: str, language: str | None, *, timeout: float = 45) -> bytes:
     """Return WAV audio in the language of the supplied text."""
     if not configured():
         raise VoiceUnavailable(f"Voice provider {settings.voice_provider} is not configured")
+    if (hit := cached(text, language)) is not None:
+        log.info("tts out: cache hit, %d chars", len(text))
+        return hit
+    audio = await _speak_uncached(text, language, timeout=timeout)
+    _speech_cache[_cache_key(text, language)] = audio
+    while len(_speech_cache) > SPEECH_CACHE:
+        _speech_cache.popitem(last=False)
+    seconds = (wav_stats(audio) or (0.0, 0.0))[0]
+    log.info("tts out: %d chars -> %.1f s of audio", len(text), seconds)
+    return audio
+
+
+async def _speak_uncached(text: str, language: str | None, *, timeout: float = 45) -> bytes:
     from .textutil import speakable
     text = (speakable(text.strip()[:2400]) or text.strip())[:2400]     # say it, don't read the punctuation out
     if settings.voice_provider == "openai":

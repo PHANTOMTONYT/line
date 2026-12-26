@@ -180,3 +180,21 @@ def test_dates_parse_both_iso_and_email_style():
     assert webintel._date("2026-11-21T09:00:00Z") == "2026-11-21"
     assert webintel._date("Sat, 21 Nov 2026 09:00:00 GMT") == "2026-11-21"
     assert webintel._date("garbage") is None and webintel._date(None) is None
+
+
+def test_world_news_with_no_key_says_no_provider_instead_of_page_titles(monkeypatch):
+    import json
+
+    from app import tools_ext
+
+    monkeypatch.setattr(settings, "tavily_api_key", "")
+
+    async def unexpected(*a, **k):
+        raise AssertionError("with no key the metasearch fallback must not be presented as news")
+
+    monkeypatch.setattr(webintel, "news", unexpected)
+    out = json.loads(asyncio.run(tools_ext.world_news("")))
+    assert out["provider"] == "none" and out["configured"] is False and out["results"] == []
+    assert out["message"].startswith("No news provider is connected")
+    assert "You → API keys" in out["message"]
+    assert out["answer"] == out["message"]          # the rule path speaks `answer`

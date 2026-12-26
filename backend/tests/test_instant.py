@@ -18,8 +18,38 @@ def test_instant_commands_match_whole_sentences():
 def test_longer_requests_fall_through_to_the_agent():
     assert label("scroll a bit and open the first video") is None
     assert label("open youtube") is None
-    assert label("close this tab") is None
-    assert label("stop") is None
+    assert label("close the tabs i don't need") is None
+
+
+def test_stop_is_answered_from_what_is_actually_running():
+    """22 Dec: "Okay stop." reached the model, which answered "Stopped, boss." with nothing running."""
+    assert label("stop") == "Stopping"
+    assert label("Okay stop.") == "Stopping"
+    assert instant.match("stop")[1] == ("stop", None)
+    assert label("stop the video now") is None          # a video, not a task: the pause rule does not cover "stop"
+
+
+def test_close_commands_act_on_the_window_in_front():
+    assert label("close this tab") == "Closing this tab"
+    assert label("Close the tab.") == "Closing this tab"
+    assert label("close all tabs") == "Closing all tabs"
+    assert label("close every tab") == "Closing all tabs"
+    assert label("Close all the 4 Chrome tabs.") == "Closing all tabs"
+    assert label("close all the edge tabs") == "Closing all tabs"
+    assert label("close chrome") == "Closing Chrome"
+    assert label("close all chrome windows") == "Closing Chrome"
+    assert label("close microsoft edge") == "Closing Edge"
+    assert label("close this window") == "Closing the window"
+    assert instant.match("close all tabs")[1] == ("close_tabs", 0)
+    assert instant.match("close this tab")[1] == ("close_tabs", 1)
+    assert instant.match("close chrome")[1] == ("close_app", "chrome.exe")
+    assert instant.match("close this window")[1] == ("close_window", None)
+
+
+def test_closing_phrases_never_route_to_opening_the_browser():
+    from app import intent
+    for said in ("Close all the 4 Chrome tabs.", "close chrome", "close all the chrome windows", "close this window"):
+        assert intent.classify_clause(said).route != "tool:open_on_laptop", said
 
 
 def test_more_repeats_only_after_a_recent_command():

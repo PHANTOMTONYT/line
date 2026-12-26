@@ -22,6 +22,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .icon svg { width: 16px; height: 16px; }
 #hideLine { border-color: transparent; font-size: 22px; line-height: 1; }
 #hideLine:hover { background: #f0f0f3; }
+/* right-click anywhere on the bar: Hide (what × does) or Quit Line (a real stop, not another hide) */
+#lineMenu { box-sizing: border-box; position: absolute; top: 46px; left: 0; right: 0; margin-top: 8px; padding: 5px; background: #fff; border: 1px solid #e0e0e4; border-radius: 12px; box-shadow: 0 8px 20px #0a0a0a1f; }
+#lineMenu button { display: flex; align-items: center; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; font-size: 13px; text-align: left; }
+#lineMenu button:hover, #lineMenu button:focus-visible { background: #f0f0f3; outline: 0; }
+#lineMenu .hint { margin-left: auto; color: #8a8a92; font-size: 12px; }
 .icon[aria-pressed="true"], .icon[aria-expanded="true"] { color: #fff; background: #111; border-color: #111; }
 #keyboardForm { height: 46px; margin-top: 8px; border-radius: 12px; padding: 0 7px 0 14px; }
 #ask { box-sizing: border-box; height: 46px; margin-top: 8px; border-radius: 12px; padding: 0 6px 0 16px; display: flex; align-items: center; gap: 8px; background: #fff; border: 1.5px solid #0a0a0a; }
@@ -30,6 +35,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #ask button { height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid #e0e0e4; background: #fff; font-size: 13px; flex: none; }
 #ask .askmark { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 #ask button.yes { background: #0a0a0a; color: #fff; border-color: #0a0a0a; }
+/* what the gate heard but did not act on: never silence, always the words and a way to run them */
+#heard { box-sizing: border-box; min-height: 46px; margin-top: 8px; border-radius: 12px; padding: 6px 6px 6px 14px; display: flex; align-items: center; gap: 8px; background: #fff; border: 1px dashed #c6c6cf; font-size: 13px; }
+#heardText { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#heardText b { font-weight: 600; }
+#heardText em { font-style: normal; color: #6b6b75; }
+#heard button { height: 30px; padding: 0 12px; border-radius: 15px; border: 1px solid #e0e0e4; background: #fff; font-size: 12px; flex: none; }
+#heard button.run { background: #0a0a0a; color: #fff; border-color: #0a0a0a; }
+#heard button.no { padding: 0 9px; color: #8a8a92; border-color: transparent; }
 #message { border: 0; outline: 0; background: transparent; color: inherit; font: inherit; flex: 1; min-width: 0; }
 #answer { box-sizing: border-box; position: relative; margin-top: 8px; padding: 10px 34px 10px 14px; border: 1px solid #dedee4; border-radius: 12px; background: #fff; max-height: 220px; overflow: auto; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 #answer .close { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border: 0; border-radius: 50%; background: transparent; color: #8a8a92; font-size: 16px; line-height: 1; cursor: pointer; }
@@ -80,7 +93,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 </style>
 </head>
 <body>
-<div id="pill" title="Drag to move">
+<div id="pill" title="Drag to move · right-click for Hide / Quit Line">
   <button type="button" id="target" title="Where Line acts: click to switch between PC and Phone" aria-label="Act on PC or phone"><i class="tdot"></i><span id="targetName">PC</span></button>
   <canvas id="thread" width="156" height="56" aria-hidden="true"></canvas>
   <span id="stepMark" hidden><i class="light running"></i><img class="logo" alt="" hidden></span>
@@ -92,9 +105,21 @@ button { font: inherit; color: inherit; cursor: pointer; }
   <button type="button" class="icon" id="keyboard" aria-label="Type a message" aria-expanded="false" aria-controls="keyboardForm" title="Type a message">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h2m2 0h2m2 0h2m2 0h1M6 12h2m2 0h2m2 0h2m2 0h1M8 16h8"/></svg>
   </button>
+  <button type="button" class="icon" id="lineMenuButton" aria-haspopup="menu" aria-expanded="false" aria-label="Line menu: hide or quit" title="Hide or quit Line">
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/></svg>
+  </button>
   <button type="button" class="icon" id="hideLine" aria-label="Hide Line bar" title="Hide Line bar">×</button>
 </div>
+<div id="lineMenu" role="menu" aria-label="Line" hidden>
+  <button type="button" role="menuitem" id="menuHide">Hide<span class="hint">Line keeps running</span></button>
+  <button type="button" role="menuitem" id="menuQuit">Quit Line<span class="hint">stops everything</span></button>
+</div>
 <div id="ask" role="alertdialog" aria-live="assertive" hidden></div>
+<div id="heard" role="status" aria-live="polite" hidden>
+  <span id="heardText"></span>
+  <button type="button" class="run" id="heardRun">Run it</button>
+  <button type="button" class="no" id="heardNo" aria-label="Not for Line" title="Not for Line">×</button>
+</div>
 <form id="keyboardForm" hidden>
   <input id="message" aria-label="Message to Line" placeholder="Type a message · Enter to send" autocomplete="off" maxlength="4000" required>
 </form>
@@ -237,7 +262,7 @@ async function moveBar() {
   if (dragX || dragY) requestAnimationFrame(moveBar);
 }
 $("#pill").addEventListener("mousedown", (event) => {
-  if (!event.target.closest("button")) down = { x: event.screenX, y: event.screenY };
+  if (event.button === 0 && !event.target.closest("button")) down = { x: event.screenX, y: event.screenY };
 });
 addEventListener("mousemove", (event) => {
   if (!down) return;
@@ -254,7 +279,7 @@ addEventListener("mouseup", () => { down = null; });
 let asking = null;
 const clip = (text, n) => (text && text.length > n ? text.slice(0, n - 1) + "…" : text || "");
 function sizeBar() {
-  const sections = ["#ask", "#keyboardForm", "#answer", "#work"].map($).filter((el) => !el.hidden).map((el) => {
+  const sections = ["#ask", "#heard", "#keyboardForm", "#answer", "#work", "#lineMenu"].map($).filter((el) => !el.hidden).map((el) => {
     const rect = el.getBoundingClientRect();
     return [Math.round(rect.top), Math.round(rect.bottom)];
   });
@@ -489,6 +514,7 @@ let preroll = [], noiseFloor = 0.003, onset = 0;
 const FRAME_MS = 30;
 // Mic sensitivity, in the middle: not so low that room noise starts a capture (latency, junk to STT), not so high you must shout.
 let lastVoice = Date.now();
+let micByHandAt = 0;                                     // when you last turned the mic on by hand (the talk key)
 setInterval(() => {                                      // an open mic never stays open on its own: off after a quiet minute and a half
   if (micOn && !busy && !playback && !capture && Date.now() - lastVoice > (HEAD ? 45000 : 90000)) {
     muteLine(); status("Mic off after a quiet minute", "idle");
@@ -556,7 +582,7 @@ async function toggleCall(byHand) {
   const epoch = ++micEpoch;
   micOn = true;
   if (IN_BUBBLE) lastExchange = Date.now();                // tapping the mic is intent enough: the first sentence needs no "Hey Friday"
-  if (byHand === true) inFlow = true;                      // you unmuted by hand: talk in a flow, commands need no "Hey Line" (18 Dec)
+  if (byHand === true) { inFlow = true; micByHandAt = Date.now(); }   // you unmuted by hand: the talk key, then a flow (18 Dec)
   tr("mic.on", { epoch });
   micButton();
   if (!busy) status("Opening microphone…", "listening");
@@ -624,11 +650,38 @@ if (IN_BUBBLE && !HEAD) {
   $("#mic").onclick = () => toggleCall(true);
 }
 
-let talkOver = 0, echo = 0, playStart = 0;
+// Barge-in: the one thing that stops an answer mid-sentence is your voice, and the thing that must never stop it is its own.
+// Level alone cannot tell those apart -- its own voice in the microphone (0.006-0.017 measured, and louder on a big
+// speaker) is the same size as a person talking -- so the bar uses the one reference it has: it knows exactly what it is
+// playing, 30 ms by 30 ms, and how much of that comes back. A level clearly above what its own sentence explains, and
+// held for 150 ms, is you. A gap between its sentences needs almost nothing: anything above the room is you.
+let talkOver = 0, playStart = 0, playingText = "";
+let playEnv = null, playAt = 0;                         // the loudness of the sentence playing now, and when it started
+let leakGain = 0.2;                                     // how much of its own voice comes back (learned while it speaks)
+let leakLevel = 0.01;                                   // how loud that leak is reaching the microphone right now
+const BARGE_VOICE = 0.02, BARGE_RATIO = 1.8, BARGE_OVER = 1.5;   // a voice in the room / its leak with margin
+const BARGE_MS = 150, BARGE_HEAD_MS = 150, BARGE_LEAK_MAX = 0.35;
+function envelope(buffer) {                             // 30 ms loudness of a clip, to compare the microphone against
+  const data = buffer.getChannelData(0), step = Math.max(1, Math.round(buffer.sampleRate * 0.03)), out = [];
+  for (let i = 0; i < data.length; i += step) {
+    let sum = 0;
+    for (let k = i, end = Math.min(data.length, i + step); k < end; k++) sum += data[k] * data[k];
+    out.push(Math.sqrt(sum / (Math.min(data.length, i + step) - i)));
+  }
+  return out;
+}
+function playedNow() {                                  // how loud its own voice is at this instant
+  if (!playEnv) return 0;
+  const at = Math.floor((audio().currentTime - playAt) / 0.03);
+  return at >= 0 && at < playEnv.length ? playEnv[at] : 0;
+}
+let bargeSaid = "";                                      // what it was saying when you talked over it (see echoes_said)
+let speakGen = 0;                                        // bumped on every interruption: no queued sentence speaks after it
+function stopSaying() { speakGen++; try { playback?.stop(); } catch { /* already finished */ } }
 function interrupt() {                                   // manual stop: click the message, Esc, or Ctrl+Space
   if (!playback) return false;
   tr("tts.interrupt", { by: "user" });
-  playback.stop();
+  stopSaying();
   th.mood = micOn ? "listening" : "idle";
   if (micOn) status("Listening", "listening");
   return true;
@@ -645,20 +698,36 @@ function listen(samples) {
     return;
   }                                   // keep listening while it works: a new request simply takes over
   const level = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
-  if (playback) {                                        // barge-in: talk over the answer and it stops, then listens to you
+  if (playback && !capture) {                            // barge-in: talk over the answer and it stops, then listens to you
     preroll.push(samples);
     if (preroll.length > 14) preroll.shift();
-    // Adaptive: learn how loud its own voice leaks into the mic (peak envelope), cut in when you are clearly louder.
-    const warm = performance.now() - playStart < 120;                 // first moments of playback: only learn the leak
-    const loud = !warm && level >= Math.max(MIN_LEVEL + 0.003, echo * 1.35, noiseFloor * 2.8);
-    talkOver = loud ? talkOver + FRAME_MS : Math.max(0, talkOver - FRAME_MS);
-    if (!loud) echo = Math.max(level, echo * 0.97);
-    if (talkOver >= 115) {
+    const played = playedNow();                          // what its own sentence is doing at this instant
+    const expected = Math.min(leakGain, BARGE_LEAK_MAX) * played;   // ... and how much of that reaches the microphone
+    // Three things have to be beaten: a voice in the room at all, the level its own voice is reaching the microphone at
+    // right now (which keeps the tail after a pause out), and its own sentence's leak with margin.
+    const bar = Math.max(BARGE_VOICE, leakLevel * BARGE_OVER, expected * BARGE_RATIO, noiseFloor * 3);
+    const warm = performance.now() - playStart < BARGE_HEAD_MS;   // the first moments teach it its own leak, nothing else
+    const loud = !warm && level >= bar;
+    // Learn the leak from frames that were its own voice alone (never from a frame loud enough to be you), smoothed so
+    // one transient cannot set it for the rest of the answer.
+    if (!loud) {
+      leakLevel = leakLevel * 0.85 + level * 0.15;
+      if (played > 0.05) leakGain = leakGain * 0.9 + Math.min(0.6, level / played) * 0.1;
+    }
+    talkOver = loud ? talkOver + FRAME_MS : 0;           // a gap in its own voice starts over: only your speech runs on
+    if (talkOver >= BARGE_MS) {
       talkOver = 0;
-      tr("barge-in", { level: +level.toFixed(4), echo: +echo.toFixed(4) });
-      playback.stop();
+      const at = performance.now();
+      bargeSaid = playingText;
+      stopSaying();                                      // silent within one 30 ms block, and nothing queued after it
+      tr("barge-in", { level: +level.toFixed(4), played: +played.toFixed(4), gain: +leakGain.toFixed(2),
+                       bar: +bar.toFixed(4), at_ms: Math.round(at - playStart) });
       th.mood = "listening";
-      capture = { frames: [...preroll], speech: 240, silence: 0 };
+      // The frames of the last 150 ms are where your first word is, but they are also its own voice: the clip keeps them
+      // for the recognizer and is only sent if you go on speaking once it is quiet (see `speech` below).
+      capture = { frames: preroll.slice(-5), speech: Math.round(BARGE_MS * 0.8), silence: 0, at };
+      preroll = [];
+      lastExchange = Date.now();                          // you spoke over it: what you say next is for Line
       status("Listening", "listening");
     }
     return;
@@ -685,6 +754,7 @@ function listen(samples) {
   tr(speech >= MIN_SPEECH_MS ? "speech.end" : "speech.dropped", { speech_ms: Math.round(speech), total_ms: Math.round(frames.length * FRAME_MS), min_ms: MIN_SPEECH_MS });
   if (speech >= MIN_SPEECH_MS) {
     const trim = Math.max(0, Math.floor((silence - 150) / FRAME_MS));
+    lastCaptureMs = Math.round(frames.length * FRAME_MS);       // how long your sentence took to arrive and close
     runTurn(wave(trim ? frames.slice(0, -trim) : frames), true);
   }
 }
@@ -820,12 +890,52 @@ function hasRequestWord(text) {
   const words = (text || "").toLowerCase().split(/[^\p{L}\p{M}\p{N}']+/u).filter(Boolean);
   return words.some((w) => CMD_WORDS.has(w)) || REQUEST_WORDS.test(text || "");
 }
+// The gate heard something it did not act on. Silence was the defect: show the words, say why in plain English, and
+// when Line simply could not tell, keep a "Run it" one click away.
+let heardTimer = null;
+function showHeard(heard, why, offer) {
+  const box = $("#heard");
+  const text = $("#heardText");
+  text.replaceChildren();
+  const said = document.createElement("b"); said.textContent = "“" + clip(heard, 46) + "”";
+  const reason = document.createElement("em"); reason.textContent = " — " + (why || "not sure it was for me");
+  text.append(said, reason);
+  box.title = heard + (why ? " — " + why : "");
+  $("#heardRun").hidden = !offer;                          // only an undecided sentence may be run as it stands
+  box.dataset.text = offer ? heard : "";
+  if (asking) return;                                      // an approval you have to decide stays in front
+  box.hidden = false;
+  sizeBar();
+}
+function hideHeard() {
+  clearTimeout(heardTimer);
+  const box = $("#heard");
+  if (box.hidden) return;
+  box.hidden = true; box.dataset.text = "";
+  sizeBar();
+}
+$("#heardRun").addEventListener("click", () => {
+  const said = $("#heard").dataset.text;
+  hideHeard();
+  if (said) void runTurn(said, false);                     // you said it was for Line: run it as a typed request
+});
+$("#heardNo").addEventListener("click", hideHeard);
+function ignoredBecause(heard, why, offer) {
+  tr("wake.ignored", { text: heard.slice(0, 40), reason: why, offer: !!offer });
+  status(offer ? "Was that for me?" : "Heard “" + clip(heard, 30) + "”", micOn ? "listening" : "idle");
+  showHeard(heard, why, offer);
+  clearTimeout(heardTimer);
+  heardTimer = setTimeout(hideHeard, offer ? 20000 : 7000);
+  clearTimeout(settleTimer);
+  settleTimer = setTimeout(() => { if (!busy && !playback && !asking) status(micOn ? "Listening for “Hey Line”…" : "Mic muted", micOn ? "listening" : "idle"); }, 4000);
+}
 async function runTurn(input, spoken) {
   const turn = ++turnNumber;
   if (turnTask) oldTasks.add(turnTask);
   turnTask = null;
+  hideHeard();                                            // the last "was that for me?" belongs to the old turn
   showAnswer("");
-  playback?.stop();                                      // a newer request cuts off the old answer
+  stopSaying();                                           // a newer request cuts off the old answer, queued sentences too
   if (asking) {                                          // a new request answers an old question with "not now"
     const old = asking; hideAsk();
     tr("ui.ask_dropped", { id: old.id });
@@ -842,11 +952,30 @@ async function runTurn(input, spoken) {
       const t0 = performance.now();
       const form = new FormData();
       form.append("audio", input, "speech.wav");
+      // You held the head, held the mic, or turned the mic on by hand a moment ago: that is the talk key. Line takes
+      // that sentence without asking whether it was meant for it. Otherwise it may follow up on its own last answer.
+      const talkKey = HEAD || hold || (micByHandAt && Date.now() - micByHandAt < 15000);
+      const followup = Date.now() - lastExchange < 60000;
+      // You talked over its answer: send what it was saying, so a transcript that is a piece of that sentence is known
+      // to be its own voice coming back through the microphone (voice.echoes_said) and never becomes a turn.
+      const echoOf = bargeSaid;
+      bargeSaid = "";
+      if (echoOf) form.append("echo_of", echoOf.slice(0, 600));
       const transcript = await (await api("/api/v1/voice/transcribe",
-        { method: "POST", body: form, headers: { "X-Equal-Surface": "line" } }, 12000)).json();
+        { method: "POST", body: form, headers: { "X-Equal-Surface": "line", ...(talkKey ? { "X-Equal-Talk-Key": "1" } : {}),
+          ...(followup ? { "X-Equal-Followup": "1" } : {}) } }, 12000)).json();
       text = transcript.text?.trim();
       language = transcript.language_code;
-      tr("stt.result", { ms: Math.round(performance.now() - t0), chars: (text || "").length, lang: language, text: (text || "").slice(0, 40) });
+      tr("stt.result", { ms: Math.round(performance.now() - t0), chars: (text || "").length, lang: language, text: (text || "").slice(0, 40), barge: !!echoOf });
+      if (!text && transcript.echo) {                    // its own voice: nothing was said to it, nothing to offer
+        tr("echo.guard", { said: (echoOf || "").slice(0, 40) });
+        status(micOn ? "Listening" : "Mic muted", micOn ? "listening" : "idle");
+        return;
+      }
+      if (!text && transcript.heard) {                   // heard, but not acted on: show the words, say why
+        ignoredBecause(transcript.heard, transcript.addressed_by || "it was not meant for Line", transcript.offer === true);
+        return;
+      }
       if (!text) { tr("stt.empty", {}); status("Didn't catch that", "idle"); return; }
       if (!wakeReason(text) && wakeTail(text)) text = wakeTail(text);   // talk before "Hey Line" is dropped, the command after it is kept
       if (mediaPlaying && (wakeReason(text) || wakeTail(text))) {        // a video is playing: its speech runs on after yours,
@@ -854,11 +983,9 @@ async function runTurn(input, spoken) {
         const first = (body.match(/^.*?[.?!](?=\s|$)/u) || [body])[0];  // so only your first sentence after "Hey Line" counts
         if (first && first !== body) { tr("media.trim", { kept: first.slice(0, 40) }); text = "Hey Line, " + first; }
       }
-      if (!addressed(text)) {                                // not meant for Line: ignored, nothing saved, and you are told why
-        tr("wake.ignored", { text: text.slice(0, 40), reason: "no wake phrase and no recent answer to follow up on" });
-        status("Heard “" + clip(text, 30) + "” · say “Hey Line” first", micOn ? "listening" : "idle");
-        clearTimeout(settleTimer);
-        settleTimer = setTimeout(() => { if (!busy && !playback && !asking) status(micOn ? "Listening for “Hey Line”…" : "Mic muted", micOn ? "listening" : "idle"); }, 4000);
+      // An older backend says nothing about whether it was meant for Line; then this page decides (see addressed()).
+      if (transcript.addressed === undefined && !addressed(text)) {
+        ignoredBecause(text, "no wake phrase and no recent answer to follow up on");
         return;
       }
       if (!text.replace(/^[\s,.!?]*(?:hey|hi|hai|hay|hello|ok|okay|yo)?[\s,.!]*(?:line|lyne|lain|lion|friday)?[\s,.!?]*$/iu, "")) {
@@ -878,10 +1005,16 @@ async function runTurn(input, spoken) {
     if (paused) return;
     void feedBegin();                                    // live steps for this request, polled while it runs
     tr("task.post", { chars: text.length, source: spoken ? "voice" : "text" });
+    earlySaid = [];
+    earlyOn = spoken;                                    // a spoken turn: say each finished sentence while it still runs
+    saySoonReset();
+    if (earlyOn) void watchEarly(language);
     const tPost = performance.now();
     const task = await (await post("/api/v1/tasks", { instruction: text, source: spoken ? "voice" : "text", language },
-      { "X-Equal-Surface": "line" }, 25000)).json();
+      { "X-Equal-Surface": "line", ...(spoken && lastCaptureMs ? { "X-Equal-Capture-Ms": String(lastCaptureMs) } : {}) },
+      25000)).json();
     turnTask = task.id || null;
+    earlyOn = false;
     tr("task.response", { ms: Math.round(performance.now() - tPost), status: task.status, task: task.id });
     if (active.has(task.status) && !jobs.has(task.id)) trackJob(task);
     for (const url of task.desktop_urls || []) {
@@ -972,10 +1105,45 @@ function noteMedia(task, asked) {                      // Line just started a vi
   const played = /\bPlaying\b/.test(spoken) || /\b(?:play|watch)\b[^.]*\b(?:video|song|music|episode|trailer)\b/i.test(asked || "");
   if (played && task?.status === "COMPLETED") { mediaPlaying = true; mediaSince = Date.now(); tr("media.on", {}); }
 }
+// ---- speaking before the turn is over ------------------------------------------------------------
+// The reply to POST /tasks only arrives at the end, so the bar used to be silent until every model and tool call had
+// finished. Sentences that already exist appear on /api/v1/voice/live; each is spoken the moment it is there, and the
+// final answer then only says the rest.
+let lastCaptureMs = 0, earlySaid = [], earlyOn = false, sayQueue = Promise.resolve();
+function saySoonReset() { sayQueue = Promise.resolve(); }
+function saySoon(text, language) {                       // spoken in order: a queued sentence never cuts the current one
+  const line = (text || "").trim();
+  if (!line) return sayQueue;
+  const gen = speakGen;                                  // a sentence queued before you interrupted is never spoken
+  sayQueue = sayQueue.then(() => (paused || gen !== speakGen ? undefined : speakReply(line, language))).catch(() => {});
+  return sayQueue;
+}
+async function watchEarly(language) {
+  while (earlyOn) {
+    try {
+      const live = await (await api("/api/v1/voice/live")).json();
+      if (live && !live.done && earlyOn) {
+        for (const line of live.sentences || []) {
+          if (earlySaid.includes(line)) continue;
+          earlySaid.push(line);
+          tr("tts.early", { chars: (line || "").length });
+          void saySoon(line, language);
+        }
+      }
+    } catch { /* an older backend: the reply is spoken in one go, as before */ return; }
+    await delay(120);
+  }
+}
+function earlySaidText() { return earlySaid.join(" "); }
+
 async function showResult(result) {
   lastExchange = Date.now();
   const failed = result.status === "FAILED" || (!!result.error && !result.result?.spoken);
-  const reply = result.result?.spoken || result.error || (result.status === "WAITING_DEVICE" ? "Queued for the device" : "");
+  let reply = result.result?.spoken || result.error || (result.status === "WAITING_DEVICE" ? "Queued for the device" : "");
+  const alreadySaid = earlySaidText();                  // sentences spoken while the turn was still running
+  earlySaid = [];
+  earlyOn = false;
+  if (alreadySaid && reply && reply.startsWith(alreadySaid)) reply = reply.slice(alreadySaid.length).trim();
   tr("ui.finish", { status: result.status, failed, reply: (reply || "").slice(0, 120) });
   if (failed) showError(result.error || "Couldn't finish");
   else status("✓ " + (shortLine(reply) || "Done"), "idle");   // a tick and a few words; the steps showed what happened
@@ -984,7 +1152,9 @@ async function showResult(result) {
   // Line always answers out loud (18 Dec: the user wants it to talk back after actions too, not only questions).
   const asked = /^\s*(?:hey\s+line[\s,]*)?(?:what|what's|whats|why|how|who|when|where|which|is|are|can|could|should|do|does|did|tell|explain|summari[sz]e|read|give me|any)\b|\?\s*$/i.test(lastText || "");
   tr("ui.speak", { asked, text: (lastText || "").slice(0, 60) });
-  if (reply && !paused && !failed) await speakReply(spokenShort(reply), result.language);
+  const gen = speakGen;                                 // if you interrupt during these, the answer stops where you cut in
+  await sayQueue;                                       // the sentences already queued finish first
+  if (reply && !paused && !failed && gen === speakGen) await speakReply(spokenShort(reply), result.language);
 }
 async function finishTask(id, turn) {
   try {
@@ -1013,33 +1183,39 @@ function speechParts(text) {                             // first sentence first
 }
 async function speakReply(text, language) {
   const ctx = audio();
+  const gen = speakGen;
   const pending = { cancelled: false, stop() { this.cancelled = true; } };
   playback = pending;
+  playingText = text;                                    // even before its audio arrives: a transcript of this is not you
   try {
     const fetchClip = async (t) => {
       const response = await post("/api/v1/voice/speak", { text: t, language: language || "en-IN" }, { "X-Equal-Surface": "line" }, 30000);
       return ctx.decodeAudioData(await response.arrayBuffer());
     };
-    const queue = speechParts(text).map(fetchClip);            // every sentence is requested at once
-    queue.slice(1).forEach((q) => q.catch(() => {}));
+    const queue = speechParts(text).map((t) => ({ t, clip: fetchClip(t) }));   // every sentence is requested at once
+    queue.slice(1).forEach((q) => q.clip.catch(() => {}));
     let first = true;
-    for (const q of queue) {
-      const buffer = await q;
-      if (paused || pending.cancelled) return;                 // interrupted while the audio was being made
+    for (const item of queue) {
+      const buffer = await item.clip;
+      if (paused || pending.cancelled || gen !== speakGen) return;   // interrupted while the audio was being made
       await ctx.resume();
-      if (paused || pending.cancelled) { tr("tts.skipped", { paused, cancelled: pending.cancelled }); return; }
+      if (paused || pending.cancelled || gen !== speakGen) { tr("tts.skipped", { paused, cancelled: pending.cancelled }); return; }
+      playingText = item.t;                                    // a transcript of this while you talk over it is its own voice
+      playEnv = envelope(buffer);                              // how loud each 30 ms of it is, to compare the mic against
       const clip = ctx.createBufferSource();
       clip.buffer = buffer;
       clip.connect(ctx.destination);
       pending.stop = () => { pending.cancelled = true; try { clip.stop(); } catch { /* not started */ } };
-      if (first) { echo = 0; playStart = performance.now(); status($("#status").textContent, "speaking"); /* the pill keeps its short line */ tr("tts.play", { chars: text.length, seconds: +buffer.duration.toFixed(1) }); first = false; }
-      await new Promise((resolve) => { clip.onended = resolve; clip.start(); });
+      if (first) { status($("#status").textContent, "speaking"); /* the pill keeps its short line */ tr("tts.play", { chars: text.length, seconds: +buffer.duration.toFixed(1) }); first = false; }
+      playStart = performance.now();                           // every sentence gets its own moment to be learned, not cut
+      leakLevel = 0.01;                                        // a new sentence starts with its own voice only
+      await new Promise((resolve) => { clip.onended = resolve; playAt = ctx.currentTime; clip.start(); });
     }
   } catch (error) {
     tr("tts.error", { name: error.name, message: error.message });
     if (!paused) status($("#status").textContent || "Done", "idle");     // the answer is still on screen; only the voice failed
   } finally {
-    if (playback === pending) playback = null;
+    if (playback === pending) { playback = null; playEnv = null; }
     if (th.mood === "speaking") th.mood = "idle";
     if (!paused) { clearTimeout(settleTimer); settleTimer = setTimeout(() => { if (!busy && !playback && !asking) { showUsed([]); status(micOn ? "Listening" : "Mic muted", micOn ? "listening" : "idle"); } }, 3000); }
   }
@@ -1067,6 +1243,35 @@ $("#hideLine").onclick = async (event) => {
     status(error.message, "idle");
   } finally {
     button.disabled = false;
+  }
+};
+
+// ---- right-click on the bar: Hide (what × does) or Quit Line (stops the bar, the server, PC control and the voice agent) ----
+const lineMenu = $("#lineMenu");
+let menuOpen = false;
+function showMenu(open) {
+  menuOpen = open;
+  lineMenu.hidden = !open;
+  $("#lineMenuButton").setAttribute("aria-expanded", open ? "true" : "false");
+  sizeBar();                                             // the window grows to hold the menu, then clips back
+}
+$("#lineMenuButton").onclick = (event) => { event.stopPropagation(); showMenu(!menuOpen); };
+$("#pill").addEventListener("contextmenu", (event) => { event.preventDefault(); showMenu(!menuOpen); });
+addEventListener("mousedown", (event) => {
+  if (menuOpen && !event.target.closest("#lineMenu") && !event.target.closest("#pill")) showMenu(false);
+});
+addEventListener("keydown", (event) => { if (event.key === "Escape" && menuOpen) showMenu(false); });
+window.showLineMenu = () => showMenu(true);               // the circle's right-click opens the bar straight into this
+if (IN_BUBBLE) $("#menuQuit").hidden = true;              // the phone's panel has no Line on it to quit
+$("#menuHide").onclick = () => { showMenu(false); $("#hideLine").click(); };
+$("#menuQuit").onclick = async () => {
+  showMenu(false);
+  status("Closing Line…", "idle");
+  if (native()?.quit_line) { void native().quit_line(); return; }        // the bar stops everything, then itself
+  try {
+    await api("/api/v1/line/quit", { method: "POST" }, 5000);            // the same page opened in a browser
+  } catch (error) {
+    status(error.message, "idle");
   }
 };
 

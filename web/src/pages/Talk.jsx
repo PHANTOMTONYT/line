@@ -7,7 +7,7 @@ import Chats from "../Chats.jsx";
 import Target from "../Target.jsx";
 import { addressed, wakeReason } from "../wake.js";
 import { trace } from "../trace.js";
-import { isSpeaking, speak, startConversation, startRecording, stopSpeaking, transcribe } from "../voice.js";
+import { bargeEcho, isSpeaking, speak, speakGeneration, speakSoon, startConversation, startRecording, stopSpeaking, transcribe, whenSaid } from "../voice.js";
 
 const ACTIVE_TASKS = new Set(["CREATED", "PLANNING", "RUNNING", "SYNTHESIZING"]);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -144,6 +144,7 @@ export default function Talk({ visible }) {
     const v = (t ?? text).trim();
     if (!v) return;
     stopSpeaking();                              // a new request cuts off the old answer
+    const speakAt = speakGeneration();
     const id = ++reqId.current;                  // a new request is always accepted; the screen follows the newest one
     stick.current = true;                        // sending always jumps to the bottom
     setShown((list) => [...list, { id: "pending-" + id, role: "user", content: v }]);   // show what you sent at once; the real turn replaces it on the next sync
@@ -154,6 +155,23 @@ export default function Talk({ visible }) {
     setMood("thinking");
     setStatus("Working…");
     setState({});
+    const saidEarly = [];                        // sentences already spoken while this request was still running
+    let watching = byVoice && !lineOwnsMic.current;
+    const watchEarly = (async () => {
+      while (watching) {
+        try {
+          const live = await api("/api/v1/voice/live");
+          if (live.done) { await delay(120); continue; }   // not started yet, or over: the reply covers it
+          for (const line of live.sentences || []) {
+            if (saidEarly.includes(line)) continue;
+            saidEarly.push(line);
+            if (id === reqId.current) { setMood("speaking"); setStatus("Speaking…"); }
+            speakSoon(line, (l) => (level.current = l), language);
+          }
+        } catch { /* older backend, or the turn is over */ break; }
+        await delay(120);
+      }
+    })();
     try {
       let task = await api("/api/v1/tasks", { method: "POST",
         body: JSON.stringify({ instruction: v, source: byVoice ? "voice" : "text", language }) });
@@ -175,7 +193,17 @@ export default function Talk({ visible }) {
       }
       await syncTurns();
       if (id !== reqId.current) return;
-      const reply = task.result?.spoken || task.error;
+      watching = false;
+      let reply = task.result?.spoken || task.error;
+      const said = saidEarly.join(" ");
+      if (said && reply && reply.startsWith(said)) reply = reply.slice(said.length).trim();   // only the part not said yet
+      await whenSaid();                                                    // the sentences already queued finish first
+      // You talked over it: the answer stops where you cut in, and the rest is not read out afterwards.
+      if (byVoice && !lineOwnsMic.current && speakAt !== speakGeneration()) {
+        setMood(convoOn.current ? "listening" : "done");
+        setStatus("Listening…");
+        return;
+      }
       if (byVoice && !lineOwnsMic.current && reply && task.source !== "background") {
         setMood("speaking");
         setStatus("Speaking…");
@@ -191,6 +219,7 @@ export default function Talk({ visible }) {
       setMood("idle");
       setStatus("Line couldn’t finish the request — " + e.message);
     } finally {
+      watching = false;
       if (id === reqId.current) {
         busy.current = false;
         setWorking(false);
@@ -206,10 +235,30 @@ export default function Talk({ visible }) {
     try {
       trace("stt.request", { bytes: blob.size });
       const t0 = performance.now();
-      const j = await transcribe(blob);
-      trace("stt.result", { ms: Math.round(performance.now() - t0), chars: (j.text || "").length, lang: j.language_code, text: (j.text || "").slice(0, 40) });
+      const followup = Date.now() - (lastExchange.current || 0) < 60000;
+      const echoOf = bargeEcho();                          // you talked over it: what it was saying, if anything
+      const j = await transcribe(blob, followup ? { "X-Equal-Followup": "1" } : {}, echoOf);
+      trace("stt.result", { ms: Math.round(performance.now() - t0), chars: (j.text || "").length, lang: j.language_code, text: (j.text || "").slice(0, 40), barge: !!echoOf });
       if (j.error) throw new Error(j.error);
-      if (j.text && !addressed(j.text, lastExchange.current)) {
+      if (j.echo) {                                        // its own voice coming back: nothing was said to it
+        trace("echo.guard", { said: String(echoOf).slice(0, 40) });
+        setStatus("Listening…");
+        setMood("listening");
+        return;
+      }
+      if (j.heard) {                                     // the backend heard it but did not act on it: say why
+        trace("wake.ignored", { text: j.heard.slice(0, 40), reason: j.addressed_by || "not meant for Line", offer: !!j.offer });
+        if (j.offer) {                                   // Line could not tell: put the words in the box, one send away
+          setText(j.heard);
+          setStatus("Heard “" + j.heard.slice(0, 30) + "” · was that for me? Press send, or keep talking");
+        } else {
+          setStatus("Heard “" + j.heard.slice(0, 30) + "” · " + (j.addressed_by || "not meant for Line"));
+        }
+        setTimeout(() => { if (convoOn.current && !busy.current) setStatus("Listening for “Hey Friday”…"); }, j.offer ? 12000 : 4000);
+        setMood("listening");
+        return;
+      }
+      if (j.text && j.addressed === undefined && !addressed(j.text, lastExchange.current)) {
         /* not meant for Line (a script you are recording, a room conversation): ignored, nothing is saved, and you are told why */
         trace("wake.ignored", { text: j.text.slice(0, 40), reason: "no wake phrase and no recent answer to follow up on" });
         setStatus("Heard “" + j.text.slice(0, 30) + "” · say “Hey Friday” first");
@@ -270,12 +319,13 @@ export default function Talk({ visible }) {
         setStatus("Understanding…");
         try {
           const got = await stop();
-          const j = got instanceof Blob ? await transcribe(got) : got;      // the phone app returns the transcript itself
+          // Pressing the mic is the talk key: what you say next is addressed to Line, whatever it looks like.
+          const j = got instanceof Blob ? await transcribe(got, { "X-Equal-Talk-Key": "1" }) : got;
           if (j.error) throw new Error(j.error);
           if (j.text) await send(j.text, true, j.language_code);
           else {
             setMood("idle");
-            setStatus("Didn't catch that");
+            setStatus(j.heard ? "Heard “" + j.heard.slice(0, 30) + "” · not meant for Line" : "Didn't catch that");
           }
         } catch (e) {
           setMood("idle");

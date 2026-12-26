@@ -25,6 +25,12 @@ def _load() -> dict[str, float]:
         return {}
 
 
+def names() -> list[str]:
+    """The names still in force (recent ones only), newest first. Used as recognition hints."""
+    items = _load()
+    return [k for k, _ in sorted(items.items(), key=lambda kv: -kv[1])]
+
+
 def remember(name: str) -> None:
     name = " ".join(w.capitalize() for w in name.split())
     if not name or len(name) < 4:

@@ -25,6 +25,7 @@ except ImportError:  # MCP SDK v2 renamed FastMCP -> MCPServer (same decorator A
 
 from . import approvals, browser_use_runner, db, devices, indic_itn, memory, names, phone, sessions
 from .agents.research_agent import search as web_search
+from .config import settings
 from .events import bus
 from .supervisor import Plan, PlanStep, supervisor
 
@@ -36,6 +37,12 @@ mcp = FastMCP("line", instructions=INSTRUCTIONS)
 
 def _j(obj) -> str:
     return json.dumps(obj, ensure_ascii=False, default=str)
+
+
+def keys_hint(what: str = "it") -> str:
+    """Where a missing key is added, in the same words the app uses. A tool with no key says this instead of returning
+    an empty result the model would read as 'nothing there' (21 Dec: 'there are no events this week' with no calendar)."""
+    return f"Add {what} in You → API keys (http://localhost:{settings.port}/app2/#you)."
 
 
 def traced(fn):
@@ -470,6 +477,10 @@ def summarize_inbox(instruction: str, language: str = "en-IN", source: str = "ba
     """Start a read-only inbox digest as a background task (best for a topic or a date range, like 'what did the bank
     send this week'). For 'my last 5 mails' use read_inbox(latest=5) instead: it answers right away.
     Returns a tracked task immediately so other actions can continue."""
+    from . import email_client
+    if not email_client.configured():
+        return {"status": "not_connected", "connected": False,
+                "message": f"Gmail isn't connected, so I can't read your mail. {keys_hint()}"}
     plan = Plan(language=language, intent_english=instruction,
                 steps=[PlanStep(id="s1", agent="email", title="Summarize email", instruction=instruction)])
     return supervisor.submit(instruction, source=source, language=language, plan=plan,
@@ -479,16 +490,24 @@ def summarize_inbox(instruction: str, language: str = "en-IN", source: str = "ba
 @tool(readonly=True)
 async def my_calendar(days: int = 7) -> str:
     """The user's schedule: calendar events and WHEN they are (meetings, gym, appointments), soonest first. For
-    'when is my X', 'what's on my calendar', 'am I free at...'. Calendar only; bills and deliveries are in whats_due."""
+    'when is my X', 'what's on my calendar', 'am I free at...'. Calendar only; bills and deliveries are in whats_due.
+    If calendar_connected is false, tell the user the one sentence in `message`; never report an empty schedule."""
     from . import gcal
     now = db.now()
     rows = db.query("SELECT id, content, due_at FROM memories WHERE category = 'calendar' AND status = 'active' "
                     "AND invalid_at IS NULL AND due_at BETWEEN ? AND ? ORDER BY due_at LIMIT 25",
                     [now - 3600, now + max(1, min(days, 60)) * 86400])
     events = [{"what": r["content"], "at": r["due_at"], "id": r["id"]} for r in rows]
-    for e in (await gcal.events(max(1, min(days, 60))))[:25]:          # Google Calendar, read live (if connected)
-        events.append({"what": f"{e['title']}" + (f" at {e['where']}" if e["where"] else ""), "at": e["start"]})
-    return _j({"events": sorted(events, key=lambda x: x["at"])[:30]})
+    connected = gcal.configured()
+    if connected:
+        for e in (await gcal.events(max(1, min(days, 60))))[:25]:      # Google Calendar, read live
+            events.append({"what": f"{e['title']}" + (f" at {e['where']}" if e["where"] else ""), "at": e["start"]})
+    out: dict = {"events": sorted(events, key=lambda x: x["at"])[:30], "calendar_connected": connected}
+    if not connected:      # an empty list here is not "no events": Line simply cannot see the calendar at all
+        out["message"] = (f"Google Calendar isn't connected, so I can't see your calendar"
+                          + ("; the items here are only the ones you told me about" if events else "") + f". {keys_hint()}")
+        out["note"] = "Never say there is nothing scheduled: you cannot see their calendar."
+    return _j(out)
 
 
 @tool(readonly=True)
@@ -498,7 +517,8 @@ async def read_inbox(days: int = 7, search: str = "", latest: int = 0) -> str:
     pass latest=5 (the newest messages, fastest); otherwise days/search filter by date or word."""
     from . import email_client
     if not email_client.configured():
-        return _j({"error": "Email isn't connected on this server yet."})
+        return _j({"status": "not_connected", "error": "Email isn't connected on this server yet.",
+                   "message": f"Gmail isn't connected, so I can't read your mail. {keys_hint()}"})
     if latest > 0:
         items = await email_client.latest(latest)
     else:

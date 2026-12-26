@@ -123,7 +123,7 @@ Do these in order. Each step says what you should see.
 | 5. Check it | open `http://localhost:8080/health` | `{"ok":true,...}` |
 | 6. Build the web app (once) | in a second terminal: `cd web`, `npm install`, `npm run build` | a `web/dist` folder; no backend restart needed |
 | 7. Open the app | `http://localhost:8080/app2/` | the Welcome sheet, then Talk, Today, You, Activity |
-| 8. Add the phone | on the home page `http://localhost:8080/` scan the QR with the phone (same Wi-Fi, VPN off), tap "Open Line" | **You > Devices with access** lists the phone |
+| 8. Add the phone | first let Line onto the Wi-Fi: `HOST=0.0.0.0` and a random `APP_TOKEN` in `.env`, then restart (a network bind without a token is refused). Then scan the QR on `http://localhost:8080/` with the phone (same Wi-Fi, VPN off), tap "Open Line" | **You > Devices with access** lists the phone |
 | 9. Pick where it acts | the **Act on** switch at the top of Talk: PC, Phone or Both | the dot is green for each device that is online |
 | 10. PC bar (optional) | Windows: run `start_line.bat`. Any OS: open `http://localhost:8080/overlay?device=desktop` | a narrow bar; type or talk to it |
 | 10b. Line as a desktop app (Windows) | create `desktop\.venv` (`pip install -r desktop/requirements.txt`), then `powershell -ExecutionPolicy Bypass -File desktop\install_shortcuts.ps1` | a **Line** icon (the swirly line) on the Desktop and in Start; opening it starts the backend with no console and shows Line bar in the top-right corner |
@@ -139,7 +139,7 @@ Common problems:
 ### URLs and ports
 | URL | What |
 |---|---|
-| `http://localhost:8080/` | home page with the pairing QR (scan it from a phone or a second browser) |
+| `http://localhost:8080/` | home page. It shows the pairing QR once Line is reachable on your Wi-Fi (`HOST=0.0.0.0` and an `APP_TOKEN`, below); on the default install it says so and explains the two lines to add |
 | `http://localhost:8080/app2/` | the web app: Talk, Today, You, Activity (Trace and Evals on desktop) |
 | `http://localhost:8080/overlay?device=desktop` | the PC notification bar as a web page (open it in a narrow window; on Windows `start_line.bat` runs it as a real always-on-top bar) |
 | `http://localhost:8080/pair` | the phone-side pairing page (what the QR opens) |
@@ -151,7 +151,7 @@ Common problems:
 There are **no usernames or passwords**. The product is one person with several devices.
 | User type | How to be one |
 |---|---|
-| Local owner | run the backend locally; with `APP_TOKEN` empty the app is open. Nothing to log in to. |
+| Local owner | run the backend locally: it listens on 127.0.0.1, so only this computer reaches it and there is nothing to log in to |
 | Hosted owner / tester | a hosted copy is protected by an access token carried in the link: `https://<host>/?token=<token>`. Each tester gets a private copy with its own empty data and its own token. |
 | A new peer device | scan the QR on the home page, or open `/pair`; it joins the same agent. |
 | First visit | a welcome sheet asks 2 to 3 light questions (name, what to call you, what you will use it for); it is saved as the profile. |
@@ -171,7 +171,7 @@ The backend **starts and serves the UI with every key blank** (mock/offline mode
 | `EMAIL_ADDRESS`, `EMAIL_APP_PASSWORD` | read mail (and send with approval) through Gmail IMAP/SMTP | optional |
 | `GROWW_API_KEY`, `GROWW_API_SECRET`, `GROWW_ORDERS_ENABLED=0` | Groww portfolio and market (orders stay off) | optional |
 | `CALENDAR_ICS_URL` | read-only Google Calendar through its private iCal address | optional |
-| `APP_TOKEN` | protects a hosted server (sent as `X-Equal-Token` or `?token=`) | empty = open (local only) |
+| `APP_TOKEN` | the access token (sent as `X-Equal-Token` or `?token=`) | **required** for `HOST=0.0.0.0`, a hosted copy and any phone. Line refuses to start a network bind without one |
 | `PORT`, `DATA_DIR`, `PUBLIC_BASE_URL`, `SEED_DEMO` | server port, data folder, public address, demo data | `8080`, `backend/data` |
 
 **Mock / offline mode (no keys):** the UI, welcome and profile, reminders and scheduled tasks, the Activity and Today pages, device pairing and the QR,
@@ -224,7 +224,7 @@ Open the app at `/app2/` on your local server. Journeys 1, 2, 5, 6 and 7 work wi
 ```
 **One request:** `POST /api/v1/tasks` (every surface uses it) → router (certain commands) or the agent loop → tools in parallel → an approval card if the action sends or pays → answer spoken and steps shown. If the server restarts, safe interrupted tasks resume once; anything with side effects is never repeated.
 
-**Safety (enforced in code, not prompts):** reads are free; anything that sends a message or moves money waits for an explicit Yes and silence cancels; the agent cannot call a tool with an invented value (`<name>`, `example.com`); text from mail or web pages is untrusted and quarantined if it reads like an instruction; location is never stored; a hosted server needs its token and the home page QR never carries it; tests never touch real accounts.
+**Safety (enforced in code, not prompts):** reads are free; anything that sends a message or moves money waits for an explicit Yes and silence cancels; the agent cannot call a tool with an invented value (`<name>`, `example.com`); text from mail or web pages is untrusted and quarantined if it reads like an instruction; location is never stored; the API answers this computer only unless you ask for more, and a network bind needs its token (the home page QR carries it only to a viewer who already has it); a request from any other website is refused, with or without the token; tests never touch real accounts.
 
 ### Repository layout
 | Path | What |

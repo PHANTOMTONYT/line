@@ -22,6 +22,7 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 WS_POPUP = 0x80000000
 WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x80000, 0x8, 0x80, 0x08000000
 WM_DESTROY, WM_TIMER, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETCURSOR = 0x2, 0x113, 0x201, 0x202, 0x200, 0x20
+WM_RBUTTONDOWN, WM_RBUTTONUP = 0x204, 0x205
 WM_APP_SHOW = 0x8001
 ULW_ALPHA, AC_SRC_ALPHA = 0x2, 0x1
 HWND_TOPMOST = wintypes.HWND(-1)
@@ -118,8 +119,9 @@ def _premultiplied_bgra(img: Image.Image) -> bytes:
 
 
 class Orb:
-    def __init__(self, on_click, diameter: int = 56) -> None:
+    def __init__(self, on_click, diameter: int = 56, on_right_click=None) -> None:
         self.on_click = on_click
+        self.on_right_click = on_right_click          # right-click: the bar opens with its menu (Hide, Quit Line)
         self.diameter = diameter
         self.hwnd = None
         self.visible = False
@@ -228,6 +230,12 @@ class Orb:
             self._down = None
             if clicked:
                 threading.Thread(target=self.on_click, daemon=True).start()
+            return 0
+        if msg == WM_RBUTTONDOWN:
+            return 0                                # no drag on the right button; the menu opens on the way up
+        if msg == WM_RBUTTONUP:
+            if self.on_right_click:
+                threading.Thread(target=self.on_right_click, daemon=True).start()
             return 0
         if msg == WM_DESTROY:
             user32.PostQuitMessage(0)

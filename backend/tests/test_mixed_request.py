@@ -1,6 +1,7 @@
 import asyncio
 
-from app import agent, devices, mcp_tools, phone, router
+from app import agent, devices, email_client, mcp_tools, phone, router
+from app.config import settings
 from app.supervisor import Plan, supervisor
 
 
@@ -61,6 +62,7 @@ def test_pc_voice_cleanly_routes_app_and_status_requests(monkeypatch):
 def test_opens_youtube_before_starting_background_inbox_work(monkeypatch):
     actions = []
     monkeypatch.setattr(agent, "available", lambda: True)
+    monkeypatch.setattr(email_client, "configured", lambda: True)      # this is about a connected mailbox
     monkeypatch.setattr(phone, "status", lambda: {"online": True})
     monkeypatch.setattr(devices, "status", lambda: {"phone": {"online": True}})
     monkeypatch.setattr(devices, "is_online", lambda device: device == "phone")
@@ -101,6 +103,7 @@ def test_play_asks_the_user_to_pick_and_still_starts_the_inbox_job(monkeypatch):
         actions.append((source, plan.steps[0].agent, instruction))
         return {"id": "inbox", "source": source}
 
+    monkeypatch.setattr(email_client, "configured", lambda: True)
     monkeypatch.setattr("app.tools_ext.play_video", play_video)
     monkeypatch.setattr(supervisor, "submit", submit)
     result = asyncio.run(router.handle(
@@ -111,6 +114,20 @@ def test_play_asks_the_user_to_pick_and_still_starts_the_inbox_job(monkeypatch):
     assert ("background", "email", "summarise all the mails") in actions
     assert result["desktop_urls"] == []                          # nothing is opened without the user's choice
     assert result["plan_task"]["id"] == "inbox"
+
+
+def test_mail_with_no_mailbox_is_one_sentence_and_starts_no_background_job(monkeypatch):
+    started = []
+    monkeypatch.setattr(agent, "available", lambda: True)
+    monkeypatch.setattr(router.bus, "publish", lambda *args, **kwargs: None)
+    monkeypatch.setattr(email_client, "configured", lambda: False)
+    monkeypatch.setattr(supervisor, "submit", lambda *a, **k: started.append(a) or {"id": "should_not_start"})
+
+    result = asyncio.run(router.handle("summarise my mail", source="text", device="desktop"))
+
+    assert result["plan_task"] is None and started == []          # no background agent for a mailbox that is not there
+    assert result["reply"] == ("Gmail isn't connected, so I can't read your mail. "
+                              f"Add it in You → API keys (http://localhost:{settings.port}/app2/#you).")
 
 
 def test_background_notification_contains_the_email_workers_result(monkeypatch):

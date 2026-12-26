@@ -64,3 +64,36 @@ def test_calculator_spoken_numbers():
     assert calc_expr("open calculator and search thirty five into forty For into the calculator") == "35*44"
     assert calc_expr("open the calculator and add two hundred and fifty and seventy five") == "250+75"
     assert calc_expr("fifty six minus eighteen in calculator") == "56-18"
+
+
+def test_search_phrasing_is_not_part_of_the_query():
+    """21 Dec: "search the web for line agent harness" opened q=the+web+for+line+agent+harness."""
+    assert chain.search_parts("search the web for line agent harness") == ("line agent harness", "", True)
+    assert chain.search_parts("look up line agent harness") == ("line agent harness", "", False)
+    assert chain.search_parts("google line agent harness") == ("line agent harness", "", False)
+    assert chain.search_parts("search for line agent harness on the web") == ("line agent harness", "", True)
+    assert chain.search_parts("find line agent harness online") == ("line agent harness", "", True)
+    assert chain.search_parts("search online for kotlin coroutines") == ("kotlin coroutines", "", True)
+    assert chain.search_parts("search pizza on maps") == ("pizza", "maps", False)
+    for said in ("search the web for line agent harness", "look up line agent harness", "google line agent harness",
+                 "search for line agent harness on the web", "find line agent harness online"):
+        urls = chain.classify(said)["urls"]
+        assert urls == ["https://www.google.com/search?q=line+agent+harness"], said
+        assert "the+web+for" not in urls[0] and "online" not in urls[0]
+
+
+def test_a_connected_search_key_answers_with_the_tool_instead_of_opening_google(monkeypatch):
+    import asyncio
+
+    from app import intent, webintel
+
+    monkeypatch.setattr(webintel, "configured", lambda: False)
+    monkeypatch.setattr(chain.sys, "platform", "win32")
+    without_key = asyncio.run(chain.try_handle("search the web for line agent harness", "desktop"))
+    assert without_key and "Opened line agent harness on Google" in without_key
+
+    monkeypatch.setattr(webintel, "configured", lambda: True)
+    assert asyncio.run(chain.try_handle("search the web for line agent harness", "desktop")) is None   # the router's turn
+    clause = intent.classify_clause("search the web for line agent harness", "desktop")
+    assert (clause.intent, clause.route, clause.confidence) == ("web_search", "tool:search_web", 0.92)
+    assert clause.slots["query"] == "line agent harness"

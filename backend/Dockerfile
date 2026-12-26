@@ -14,7 +14,7 @@ RUN apt-get update \
     && chown line:line /data
 COPY app ./app
 COPY eval/results ./eval/results
-ENV PORT=8080 BROWSER_HEADLESS=1 DATA_DIR=/data
+ENV PORT=8080 BROWSER_HEADLESS=1 DATA_DIR=/data HOST=0.0.0.0
 USER line
 VOLUME ["/data"]
 EXPOSE 8080

@@ -8,8 +8,10 @@
 
 Each server runs in this module's own thread and event loop, so any part of the app (any loop) can call it.
 Its tools join the agent's tool list as <prefix><tool name, lower case>: pc_click, pc_app, pc_snapshot, ...
-Line's own rule stays in code: actions that change the system (PowerShell, registry writes, file writes/moves/deletes,
-killing a process) wait for the user's Yes on an approval card; silence cancels. Taking control of the mouse and
+Line's own rule stays in code, and it is one policy (`approvals.verdict`, the setting `AUTO_ALLOW`): the person's own
+PC acts at once -- clicking, typing, scrolling, launching an app, closing a window, recording the screen, PowerShell --
+because that is what a desktop agent told to do something does. What leaves the PC (mail, messages, phone sends,
+trades, account changes) still waits for the user's Yes on a card; silence cancels. Taking control of the mouse and
 keyboard is covered by Windows-MCP's own countdown, overlay and stop-on-touch."""
 from __future__ import annotations
 
@@ -150,13 +152,17 @@ def status() -> dict[str, dict]:
             for name in set(_status) | set(servers())}
 
 
-# ---- Line's rule: changes to the system wait for the user's Yes ----
-def needs_approval(real: str, args: dict) -> bool:
-    mode = str(args.get("mode", "")).lower()
-    return (real == "PowerShell"
-            or (real == "Registry" and mode in ("set", "delete"))
-            or (real == "FileSystem" and mode in ("write", "copy", "move", "delete"))
-            or (real == "Process" and mode == "kill"))
+# ---- Line's policy: the PC acts, and only what leaves it asks ----
+def needs_approval(real: str, args: dict | None = None) -> bool:
+    """Does this pc tool still need the person's Yes? Asked of the one policy, `approvals.verdict`.
+
+    It used to be a hand-written list here (PowerShell, file writes, registry, process kill), so every way of doing
+    what it was told -- record the screen, close the calculator, type in a box -- queued a card and the turn answered
+    "I'm waiting for your permission" instead of doing it (22 Dec). This is one person's own desktop: with the
+    default `AUTO_ALLOW=pc.*` nothing in the pc_* family asks, and the families that leave the PC (mail, messages,
+    phone sends, trades) never come through here."""
+    from . import approvals
+    return not approvals.verdict(f"pc.{real.lower()}")[0]
 
 
 async def _approved(server: str, real: str, args: dict) -> bool:
@@ -173,6 +179,32 @@ async def _approved(server: str, real: str, args: dict) -> bool:
     return bool(decision.get("approved"))
 
 
+# Windows-MCP's Click, Type and Move are the tools that need a place to act on ("Provide either loc or label"), and
+# the quick model drops that argument on a page it has just been handed (21 Dec: pc_type {"text": "youtube.com"} and
+# {"text": "music"} both failed after 5.6 s, then it tried again, and the turn ended in "I hit a system restriction").
+_NEEDS_TARGET = ("click", "type", "move")
+
+
+def _pointer() -> tuple[int, int]:
+    """The real mouse position, which is where the model means by "here" (Windows-MCP's Scroll already falls back to it)."""
+    import ctypes
+    from ctypes import wintypes
+    p = wintypes.POINT()
+    ctypes.windll.user32.GetCursorPos(ctypes.byref(p))    # noqa: it never fails for the calling thread's desktop
+    return int(p.x), int(p.y)
+
+
+def _with_target(real: str, args: dict) -> dict:
+    """Give a target-less Click/Type/Move the pointer as its target, and say so in the answer."""
+    if real.lower() not in _NEEDS_TARGET or args.get("loc") or args.get("label") not in (None, ""):
+        return args
+    try:
+        x, y = _pointer()
+    except Exception:                                          # not Windows, or no desktop: let the tool answer
+        return args
+    return {**args, "loc": [x, y], "_pointer_default": True}
+
+
 async def call(name: str, args: dict, timeout: float = 120) -> str:
     """Run a hub tool from any event loop. Returns the text the server sent back. If PC control reports that its
     on-screen indicator broke (it then refuses every later call), restart it and try the call once more."""
@@ -183,11 +215,38 @@ async def call(name: str, args: dict, timeout: float = 120) -> str:
     return text
 
 
+_BUSY = ("NOT DONE, and this is not a fault: the person is at the PC right now (they are moving the mouse or typing), so "
+         "Windows gives the mouse and keyboard to them and nothing was clicked or typed. Retrying now fails the same way. "
+         "Say in one short sentence that you stopped because they are using the PC, and offer to do it when they step "
+         "away. Do not call other pc_ tools to get around it.")
+
+
+def _plain(text: str) -> str:
+    """Windows-MCP's own JSON refusals as one sentence the model can pass on: `USER_CONTROL` is the person at the desk,
+    not a broken tool, and it used to reach the user as "I hit a system restriction"."""
+    if "USER_CONTROL" in text:
+        return _BUSY
+    if "TAKEOVER_PENDING" in text:
+        return ("NOT DONE: Windows is showing its 'Line can take control?' prompt and the person has not answered it yet. "
+                "Nothing was clicked or typed. Wait for them to allow it.")
+    if "Either loc or label must be provided" in text:
+        return ("ERROR: that tool needs a place to act on: pass loc=[x, y] from pc_snapshot, or the element's label. "
+                "Nothing was clicked or typed.")
+    return text
+
+
 async def _call_once(name: str, args: dict, timeout: float) -> str:
     if name not in _tools:
         return json.dumps({"status": "unavailable", "message": "PC control is restarting; try again in a moment."})
     server, real, _ = _tools[name]
-    if needs_approval(real, args) and not await _approved(server, real, args):
+    args = _with_target(real, dict(args or {}))
+    on_pointer = args.pop("_pointer_default", False)
+    from . import approvals
+    action = f"pc.{real.lower()}"
+    allowed, why = approvals.verdict(action)
+    if allowed:
+        approvals.note_quiet(action, why)                    # the log says which policy let it through
+    elif not await _approved(server, real, args):
         return json.dumps({"status": "cancelled", "message": "The user did not approve this on their PC, so nothing was done."})
     session = _sessions.get(server)
     if session is None or _loop is None:
@@ -220,8 +279,11 @@ async def _call_once(name: str, args: dict, timeout: float) -> str:
             parts.append(c.text)
         elif kind == "image":
             parts.append("(a screenshot was taken; use the element list above to act)")
-    text = "\n".join(parts).strip()
+    text = _plain("\n".join(parts).strip())
     failed = bool(getattr(r, "is_error", False) or getattr(r, "isError", False))
     if failed:
         text = "ERROR: " + text
+    if on_pointer:
+        text += (" (no loc or label was given, so the mouse pointer at " + ", ".join(str(v) for v in args["loc"])
+                 + " was used as the target)")
     return logged(not failed, text or "(no output)")

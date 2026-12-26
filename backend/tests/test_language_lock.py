@@ -102,7 +102,10 @@ def test_hint_list_is_short_and_an_echo_of_it_is_thrown_away():
     assert voice.echoes_hints(echo, terms)                                           # the hint list read back: discard
     assert not voice.echoes_hints("Hey Friday, message Raj that I will be late", terms)   # real speech with a name: keep
     assert not voice.echoes_hints("open YouTube", terms)
-    assert voice.keyterms() == voice.ASSISTANT_TERMS[:30]                       # no contact names: they were echoed back as messages
+    hints = voice.keyterms()                                                    # since 22 Dec: words, not a list of names
+    assert 0 < len(hints) <= 50 and all(len(h) <= 64 for h in hints)             # Sarvam's limits
+    assert len({h.lower() for h in hints}) == len(hints)                         # no repeats
+    assert {"YouTube", "Gmail", "WhatsApp", "Chrome"} <= set(hints)               # the words that were coming back wrong
 
 
 def test_silence_is_never_sent_to_the_recognizer_and_invented_text_is_dropped(monkeypatch):

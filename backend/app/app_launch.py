@@ -7,6 +7,7 @@ That takes about 2 s, so the list is read once in the background at startup and 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -35,6 +36,26 @@ _OPEN = re.compile(r"^\s*(?:hey\s+line[,\s]+)?(?:please\s+|can you\s+|could you\
 _NOT_AN_APP = re.compile(r"\b(?:and|then|search|play|video|song|tab|browsers?|windows|side by side|website|site|link|"
                          r"phone|mobile|\.com|https?|youtube|gmail|maps)\b", re.I)
 
+# "record the screen": Windows' own recorder, not an app to launch (22 Dec: the model chose the Game Bar app, and the
+# Start menu has no "Xbox Game Bar" to launch, so nothing recorded)
+_RECORD_START = re.compile(
+    r"^\s*(?:hey\s+line[,\s]+)?(?:please\s+|can you\s+|could you\s+)?(?:"
+    r"(?:start|begin)\s+(?:a\s+|the\s+|my\s+)?(?:screen\s+|video\s+)?record(?:ing)?"
+    r"(?:\s+(?:of\s+|on\s+)?(?:the\s+|my\s+|your\s+)?(?:whole\s+|entire\s+)?(?:screen|display|desktop|pc|laptop|computer))?"
+    r"|(?:record|capture)\s+(?:the\s+|my\s+|a\s+)?(?:whole\s+|entire\s+)?(?:screen|display|desktop|pc|laptop|computer)"
+    r"(?:\s*(?:screen|video|recording))?"
+    r"|screen\s*record(?:ing)?"
+    r")(?:\s+(?:for\s+me|now|please))*\s*[.!]*\s*$", re.I)
+_RECORD_STOP = re.compile(
+    r"^\s*(?:hey\s+line[,\s]+)?(?:please\s+|can you\s+|could you\s+)?(?:"
+    r"stop\s+(?:the\s+|my\s+|a\s+|that\s+)?(?:screen\s+|video\s+)?record(?:ing)?"
+    r"|(?:end|finish|halt)\s+(?:the\s+|my\s+|that\s+|this\s+)?(?:screen\s+|video\s+)?record(?:ing)?"
+    r")(?:\s+(?:now|please))*\s*[.!]*\s*$", re.I)
+_RECORDER = {"game bar", "gamebar", "xbox game bar", "xbox gamebar", "screen recorder", "screen recording", "recorder"}
+_CLOSE = re.compile(r"^\s*(?:hey\s+line[,\s]+)?(?:please\s+|can you\s+|could you\s+)?(?:close|quit|exit)\s+"
+                    r"(?:the\s+|my\s+|this\s+|that\s+)?(.+?)(?:\s+(?:app|application|program|window))?\s*"
+                    r"(?:please)?\s*[.!]?\s*$", re.I)
+
 
 def available() -> bool:
     return sys.platform == "win32"
@@ -59,6 +80,12 @@ def warm() -> None:
     """Read the app list in the background (called at startup)."""
     if available():
         threading.Thread(target=_load, name="start-apps", daemon=True).start()
+
+
+def cached_names() -> list[str]:
+    """The Start-menu names already read at startup (empty before the background load finishes). Used as
+    recognition hints, so this must never block: warming is what reads the list."""
+    return [a["name"] for a in _apps]
 
 
 def _norm(s: str) -> str:
@@ -101,10 +128,67 @@ def parse(text: str) -> str | None:
     return name if 0 < len(name) <= 40 else None
 
 
+def just_opened(app: str, within: float = 15.0) -> bool:
+    """True when Line itself opened this app seconds ago, so its window may only just be appearing."""
+    return (bool(_last_opened["name"]) and _norm(_last_opened["name"]) == _norm(app)
+            and time.time() - _last_opened["at"] < within)
+
+
+def _where_short(where: str) -> str:
+    """"C:\\Users\\chand\\Videos\\Captures" -> "your Videos\\Captures folder", the way a person says it."""
+    where = (where or "").rstrip("\\/")
+    if not where:
+        return "your Videos folder"
+    return f"your {os.path.basename(os.path.dirname(where))}\\{os.path.basename(where)} folder"
+
+
+def record_said(res: dict) -> str:
+    """The sentence for what the recorder really did, read off its result rather than the keypress it sent."""
+    if res.get("status") == "recording":
+        if res.get("already"):
+            return f"Already recording — {res.get('seconds', 0)} seconds so far. Say stop recording when you're done."
+        lead = "Windows' screen recording was switched off, so I switched it on. " if res.get("switched_on") else ""
+        return f"{lead}Recording the screen. The clip will be in {_where_short(res.get('where'))}."
+    if res.get("status") == "saved":
+        mb = (res.get("size") or 0) / (1024 * 1024)
+        return (f"Stopped. {os.path.basename(res.get('file') or 'the clip')} is saved in "
+                f"{_where_short(res.get('where'))} ({mb:.1f} MB).")
+    if res.get("status") == "idle":
+        return "Nothing is recording, so there's nothing to stop."
+    return f"I couldn't start a screen recording: {res.get('error') or 'Windows wrote no clip'}."
+
+
+def record(stop: bool = False) -> dict:
+    """Start or stop a screen recording with Windows' own recorder, shaped like the other tool results."""
+    from . import screen_record
+    res = screen_record.stop() if stop else screen_record.start()
+    return {**res, "app": "Screen recording", "said": record_said(res)}
+
+
+def record_action(text: str) -> str:
+    """"record the screen" -> "start", "stop recording" -> "stop", anything else -> ""."""
+    t = (text or "").strip()
+    if _RECORD_STOP.match(t):
+        return "stop"
+    return "start" if _RECORD_START.match(t) else ""
+
+
+def close_said(out: dict) -> str:
+    """What the window list shows after a close, never what the rule asked for."""
+    if out.get("status") == "failed":
+        return out.get("error") or "I couldn't close it."
+    name = (out.get("app") or "that app").title()
+    if out.get("still_open"):
+        return f"Closed {out['closed']} of {out['closed'] + out['still_open']} {name} windows; the rest are still open."
+    return f"Closed {out['closed']} {name} window{'' if out['closed'] == 1 else 's'}."
+
+
 def open_app(name: str) -> dict:
     """Open an installed app (or a known folder) by name."""
-    import os
     key = _norm(name)
+    if key in _RECORDER:            # the Game Bar records by chord, so "open Game Bar" is a recording, not a launch
+        from . import screen_record
+        return record(stop=bool(screen_record.recording()))
     if key in FOLDERS or key.removesuffix(" folder") in FOLDERS:
         path = os.path.join(os.path.expanduser("~"), FOLDERS[key.removesuffix(" folder")])
         os.startfile(path)
@@ -255,6 +339,26 @@ async def try_handle(text: str, device: str) -> str | None:
     if devices.target() == "phone" or (device == "phone" and devices.target() != "desktop"):
         return None
     import asyncio
+    recording = record_action(text)
+    if recording:
+        out = await asyncio.to_thread(record, recording == "stop")
+        import logging
+        logging.getLogger("line.record").info("  RECORD  %r -> %s %s", text[:80], out["status"],
+                                              out.get("file") or out.get("error", ""))
+        return out["said"]
+    closing = _CLOSE.match(text)
+    if closing and closing.group(1).strip() and not _NOT_AN_APP.search(closing.group(1)):
+        from . import windows_layout
+        name = closing.group(1).strip()
+        _pretty, windows = await asyncio.to_thread(windows_layout.app_windows, name)
+        if not windows and just_opened(name):              # "open the calculator" and "close it" 60 ms later: its
+            end = time.monotonic() + 3.0                   # window is still drawing, so give it the moment it needs
+            while not windows and time.monotonic() < end:
+                await asyncio.sleep(0.15)
+                _pretty, windows = await asyncio.to_thread(windows_layout.app_windows, name)
+        if windows:                                        # only an app that has a window open: never a guess
+            out = await asyncio.to_thread(windows_layout.close_windows, name)
+            return close_said(out)
     m = _CALC_OPEN.match(text)
     said_sum = calc_expr(text)
     if said_sum:

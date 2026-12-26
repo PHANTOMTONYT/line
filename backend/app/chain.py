@@ -13,6 +13,7 @@ import asyncio
 import logging
 import re
 import sys
+import time
 from urllib.parse import quote_plus
 
 log = logging.getLogger("line.chain")
@@ -27,8 +28,11 @@ _SPLIT = re.compile(r"\s*(?:[,;]\s*(?:and\s+then\s+|and\s+|then\s+|next\s+)?|\b(
 _ON_PHONE = re.compile(r"\s*\b(?:on|in|to)\s+(?:my\s+|the\s+)?(?:phone|mobile)\b[,\s]*|\bmy\s+(?:phone|mobile)\b", re.I)
 _OPEN = re.compile(r"^(?:please\s+)?(?:open|launch|start|bring up|go to|take me to|show me)\s+(?:up\s+)?(.+)$", re.I)
 _PLAY = re.compile(r"^(?:please\s+)?play\s+(.+?)(?:\s+(?:on|in)\s+(youtube|spotify))?$", re.I)
-_SEARCH = re.compile(r"^(?:please\s+)?(?:search|look up|look for|find|google)\s+(?:for\s+)?(.+?)"
-                     r"(?:\s+(?:on|in)\s+(youtube|google|maps|google maps|amazon|flipkart|spotify|github))?$", re.I)
+_SEARCH_VERB = re.compile(r"^(?:please\s+|can\s+you\s+|could\s+you\s+)*(?:search|look\s+up|look\s+for|find|google)\b[\s,]*", re.I)
+_WEB_NOUN = re.compile(r"^(?:(?:on|in|over|across)\s+)?(?:the\s+)?(?:web|internet|online|net)\b[\s,]*", re.I)
+_FOR_WORD = re.compile(r"^for\b[\s,]*", re.I)
+_TRAILING_WEB = re.compile(r"[\s,]*(?:(?:on|in|over|across)\s+)?(?:the\s+)?(?:web|internet|online|net)\b[\s.!?]*$", re.I)
+_SEARCH_SITE = re.compile(r"^(.*?)[\s,]+(?:on|in|at)\s+(youtube|google|maps|google\s+maps|amazon|flipkart|spotify|github)\b[\s.!?]*$", re.I)
 SEARCH_URL = {"youtube": "https://www.youtube.com/results?search_query={q}", "google": "https://www.google.com/search?q={q}",
               "maps": "https://www.google.com/maps/search/{q}", "google maps": "https://www.google.com/maps/search/{q}",
               "amazon": "https://www.amazon.in/s?k={q}", "flipkart": "https://www.flipkart.com/search?q={q}",
@@ -53,6 +57,35 @@ def is_move(text: str) -> bool:
 
 def strip_wake(text: str) -> str:
     return WAKE.sub("", text or "", count=1).strip()
+
+
+def search_parts(clause: str) -> tuple[str, str, bool] | None:
+    """(query, site, said_a_web_word) from 'search the web for line agent harness' -> ('line agent harness', '', True).
+
+    The words that asked for a search are not part of the query: 'the web', the 'for' after it, 'online' at either end.
+    They used to be searched for verbatim (21 Dec: google.com/search?q=the+web+for+line+agent+harness)."""
+    c = clause.strip().strip(" .!?,;")
+    m = _SEARCH_VERB.match(c)
+    if not m:
+        return None
+    rest, on_web = c[m.end():], False
+    while True:                                  # "the web", "for", "online" in whatever order the person said them
+        for pat in (_WEB_NOUN, _FOR_WORD):
+            shorter = pat.sub("", rest, count=1)
+            if shorter != rest:
+                on_web = on_web or pat is _WEB_NOUN
+                rest = shorter
+                break
+        else:
+            break
+    trimmed = _TRAILING_WEB.sub("", rest)
+    on_web = on_web or trimmed != rest
+    rest = trimmed.strip(" ,.!?;")
+    site = ""
+    on_site = _SEARCH_SITE.match(rest)
+    if on_site:                                   # "search pizza on maps": the site is not part of the words to search
+        rest, site = on_site.group(1).strip(" ,.!?;"), on_site.group(2).lower()
+    return (rest, site, on_web) if rest else None
 
 
 _OPEN_AT = re.compile(r"^(open|launch|start)\s+(.+?)\s+(?:on|at|in|to)\s+(?:the\s+)?((?:top|bottom|upper|lower)[\s-]*(?:left|right)|(?:left|right)[\s-]*(?:top|bottom|upper|lower)|left|right)(?:\s+(?:corner|side|quarter|half))?$", re.I)
@@ -189,13 +222,14 @@ def classify(clause: str) -> dict:
         if phone:
             return {"kind": "phone", "app": site, "search": what, "play": True, "label": f"{what} on YouTube (phone)"}
         return {"kind": "web", "urls": [SEARCH_URL[site].format(q=quote_plus(what))], "label": f"{what} on {_nice(site)}"}
-    m = _SEARCH.match(c)
-    if m and not (app_launch.math_expr(m.group(1)) and not m.group(2)):
-        what, site = m.group(1).strip(), (m.group(2) or "google").lower()
+    sp = search_parts(c)
+    if sp and not (app_launch.math_expr(sp[0]) and not sp[1]):
+        what, site = sp[0], sp[1] or "google"
         if phone:
             return {"kind": "phone", "app": site if site != "google" else "chrome", "search": what, "play": False, "label": f"{what} (phone)"}
-        return {"kind": "web", "urls": [SEARCH_URL[site].format(q=quote_plus(what))], "label": f"{what} on {_nice(site)}"}
-    if m or re.match(r"^(?:please\s+)?(?:search|calculate|compute|type|work out)\b", c, re.I):
+        return {"kind": "web", "engine": site, "urls": [SEARCH_URL[site].format(q=quote_plus(what))],
+                "label": f"{what} on {_nice(site)}"}
+    if sp or re.match(r"^(?:please\s+)?(?:search|calculate|compute|type|work out)\b", c, re.I):
         return {"kind": "app", "clause": clause, "label": "the calculator"}
     m = _OPEN.match(c)
     if not m:
@@ -244,23 +278,59 @@ def _same_site_window(url: str) -> int:
     return 0
 
 
-async def _web(urls: list[str], reuse: bool = True) -> str:
+def _page_of(win_title: str) -> str:
+    """The page's own title, without the ' - Google Chrome' the window adds."""
+    t = (win_title or "").strip()
+    head, sep, tail = t.rpartition(" - ")
+    return head if sep and tail.lower() in ("google chrome", "brave", "microsoft edge", "mozilla firefox", "opera",
+                                            "vivaldi", "arc") else t
+
+
+def showing(url: str, hwnd: int, wait: float = 2.0) -> bool:
+    """True once that window's title carries this site (a state read: the page is really up, not just handed to a
+    browser). 22 Dec: "Go to YouTube." was answered "Opened YouTube." whether or not anything had opened. A browser's
+    own error page is titled with the bare host ("youtube.com"), so a title that is only the host does not count."""
+    from urllib.parse import urlsplit
+    from . import windows_layout
+    from .win_input import title as win_title
+    hints = windows_layout._title_hints(url)
+    hint = (hints[-1] if hints else "").lower()          # the site's own name, the last hint
+    host = (urlsplit(url if "://" in url else "https://" + url).hostname or "").removeprefix("www.").lower()
+    end = time.monotonic() + wait
+    while True:
+        page = _page_of(win_title(hwnd)).strip().lower()
+        if hint and hint in page and page not in (host, f"www.{host}"):
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.1)
+
+
+async def _web(urls: list[str], reuse: bool = True) -> dict:
+    """Open the sites and read the windows back: {"shown": [urls on screen], "problem": one sentence or ""}."""
     from . import windows_layout
     if len(urls) == 1:
         hwnd = await asyncio.to_thread(_same_site_window, urls[0])
         if hwnd:
             done = _step("open_site", {"url": urls[0]})
             ok = await asyncio.to_thread(windows_layout.navigate, hwnd, urls[0])
+            ok = ok and await asyncio.to_thread(showing, urls[0], hwnd, 3.0)
             done(ok)
             log.info("CHAIN same window for %s: %s", urls[0], "ok" if ok else "FAILED")
             if ok:
-                return ""
+                return {"shown": [urls[0]], "problem": ""}
+            return {"shown": [], "problem": "the window didn't load it"}
     steps = [_step("open_site", {"url": u}) for u in urls]
     out = await asyncio.to_thread(windows_layout.open_tiled, len(urls), urls, "", 12.0, reuse)
-    ok = out.get("status") != "failed"
+    if out.get("status") == "failed":
+        for d in steps:
+            d(False)
+        return {"shown": [], "problem": out.get("error", "the browser didn't open")}
+    hwnds = list(windows_layout.LAST_TILED)[:len(urls)]
+    shown = [u for u, h in zip(urls, hwnds) if await asyncio.to_thread(showing, u, h, 3.0)]
     for d in steps:
-        d(ok)
-    return "" if ok else out.get("error", "")
+        d(bool(shown))                       # the bar's light: did the reading show it, not merely did the call return
+    return {"shown": shown, "problem": "" if len(shown) == len(urls) else "the window didn't finish loading it"}
 
 
 async def _apps(items: list[dict], device: str) -> list[str]:
@@ -295,6 +365,10 @@ async def try_handle(text: str, device: str) -> str | None:
     parsed = [classify(c) for c in clauses]
     if any(p["kind"] == "unknown" for p in parsed):
         return None                                                              # never half-do a sentence we do not fully understand
+    from . import webintel
+    if len(parsed) == 1 and parsed[0].get("engine") == "google" and webintel.configured():
+        return None                       # a search key is connected: search_web answers with sources and dates
+                                          # instead of opening a Google page (21 Dec audit)
     single_search = (len(parsed) == 1 and parsed[0]["kind"] == "web"
                      and re.match(r"^(?:search|directions?)\b", clauses[0].strip(), re.I))
     single_site = len(parsed) == 1 and parsed[0]["kind"] == "web"     # "open GitHub": the website, at once (the app
@@ -303,7 +377,8 @@ async def try_handle(text: str, device: str) -> str | None:
         return None                                                              # one plain action: the normal router already does it
                                                                                  # (a site search is done here: ~1 s, no model)
     from . import windows_layout
-    web = [u for p in parsed if p["kind"] == "web" for u in p["urls"]][:6]
+    web_pairs = [(u, p["label"]) for p in parsed if p["kind"] == "web" for u in p["urls"]][:6]
+    web = [u for u, _label in web_pairs]
     apps = [p for p in parsed if p["kind"] == "app"]
     phones = [p for p in parsed if p["kind"] == "phone"]
     moves = [p for p in parsed if p["kind"] == "move"]
@@ -317,10 +392,19 @@ async def try_handle(text: str, device: str) -> str | None:
     results = list(await asyncio.wait_for(asyncio.gather(*jobs, return_exceptions=True), timeout=25)) if jobs else []
     said = []
     web_hwnds = list(windows_layout.LAST_TILED) if web else []
+    web_shown: list[str] = []
     if web:
-        err = results.pop(0)
-        ok = not err or (not isinstance(err, Exception) and not err)
-        said.append(("Opened " + _join([p["label"] for p in parsed if p["kind"] == "web"])) if ok else f"Couldn't open the sites: {err}")
+        res = results.pop(0)
+        if isinstance(res, Exception):
+            said.append(f"Couldn't open the sites: {res}")
+        else:
+            shown = set(res.get("shown") or [])
+            web_shown = _uniq([label for url, label in web_pairs if url in shown])
+            missing = _uniq([label for url, label in web_pairs if url not in shown])
+            if web_shown:
+                said.append("Opened " + _join(web_shown))       # only the sites a window is really showing
+            if missing:
+                said.append(f"Couldn't open {_join(missing)}" + (f": {res['problem']}" if res.get("problem") else ""))
     app_res = []
     if apps:
         res = results.pop(0)
@@ -361,14 +445,27 @@ async def try_handle(text: str, device: str) -> str | None:
             step(False)
     problems = [s for s in said if s and re.match(r"(?i)(couldn|i couldn|no |say )", s)]
     # the bar shows each step with its logo; the spoken answer stays short
-    opened = [p["label"] for p in parsed if p["kind"] in ("web", "app")]
+    opened = web_shown + [p["label"] for p in parsed if p["kind"] == "app"]
     moved = [s for s in said if s.startswith("moved ")]
     done = ("Opened " + _join(opened) if opened else "") + ("; " if opened and moved else "") + "; ".join(moved)
-    reply = ((done or "Done") + "." if not problems else "; ".join(problems) + ".") if any(said) else "I couldn't do any of that."
+    if problems and done:
+        reply = done + "; " + "; ".join(problems) + "."       # what did happen, then what did not
+    elif problems:
+        reply = "; ".join(problems) + "."
+    else:
+        reply = (done or "Done") + "."
     if skipped:
         reply += " I didn't understand: " + "; ".join(skipped) + "."
-    return reply
+    return reply if any(said) else "I couldn't do any of that."
 
 
 def _join(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _uniq(names: list[str]) -> list[str]:
+    out: list[str] = []
+    for n in names:
+        if n not in out:
+            out.append(n)
+    return out

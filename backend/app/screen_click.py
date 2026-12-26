@@ -49,6 +49,50 @@ def _grab(hwnd: int):
     return img, (r[0], r[1]), (c[0], c[1])
 
 
+GRID = 1000
+_TRANSIENT = (408, 429, 500, 502, 503, 504)
+
+
+def _pixels(d: dict, w: int, h: int) -> tuple[int, int] | None:
+    """A model's answer on the 0-1000 grid -> pixels in the image it was shown (None when there is no point).
+
+    Vision models do not answer in the pixels of the image you send. Google's endpoint reports points on a 1000x1000
+    grid whatever size it is given: a marker at (200, 150) of an 1100x652 image came back as (182, 230) on every try,
+    which is exactly 200 * 1000/1100 and 150 * 1000/652. Read as pixels that put every click about a fifth of the
+    screen too low (21 Dec: "click on the second video" clicked empty space under the row). Asking for the grid makes
+    one answer mean the same thing for every provider."""
+    if not isinstance(d.get("x"), (int, float)) or not isinstance(d.get("y"), (int, float)):
+        return None
+    if isinstance(d["x"], bool) or isinstance(d["y"], bool):
+        return None
+    return round(d["x"] / GRID * w), round(d["y"] / GRID * h)
+
+
+async def _ask(p, prompt: str, b64: str, max_tokens: int = 1200, timeout: float = 15.0):
+    """One vision question. The fast model first, the smart one if it is unavailable: Google's free tier answers 503
+    'high demand' often enough that a single model made every look-and-click a coin toss (21 Dec: three of four looks
+    hit it, and the owner was told "I can't see that on your screen" while the page was right there).
+
+    Each attempt gets its own short budget: a look that waits on a busy provider took 160 s for "open new tab" once,
+    and a person waiting for a click has no patience for that. A look that runs out of time now says so at once."""
+    models = [p._fast] if p._smart == p._fast else [p._fast, p._smart]
+    for model in models:
+        try:
+            return await p._get().chat.completions.create(
+                model=model, max_completion_tokens=max_tokens, timeout=timeout,
+                extra_body=p.no_think(),          # OpenRouter only: answer, don't think (other endpoints 400 on it)
+                messages=[{"role": "user", "content": [{"type": "text", "text": prompt},
+                                                       {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}])
+        except Exception as e:  # noqa: BLE001
+            code = getattr(e, "status_code", None)
+            busy = code in _TRANSIENT or type(e).__name__ in ("APITimeoutError", "APIConnectionError", "InternalServerError",
+                                                              "RateLimitError")
+            if model is not models[-1] and busy:
+                log.info("LOOK: %s is unavailable (%s %s); asking %s", model, code or type(e).__name__, str(e)[:80], models[-1])
+                continue
+            raise
+
+
 def _glide_click(x: int, y: int, dur: float = 0.45) -> None:
     with _Physical():
         p = (ctypes.c_long * 2)()
@@ -79,23 +123,21 @@ async def locate(hwnd: int, target: str) -> tuple[int, int, str] | None:
     small.convert("RGB").save(buf, "JPEG", quality=82)
     b64 = base64.b64encode(buf.getvalue()).decode()
     prompt = (f"This screenshot ({small.width}x{small.height} pixels) is the window the user is looking at. Find: {target}. "
-              'Reply with JSON only, on one line: {"x": <int>, "y": <int>, "what": "<at most 6 words>"} giving the '
-              'pixel centre of the thing to click. If it is not visible, reply {"x": null}.')
-    resp = await p._get().chat.completions.create(
-        model=p._fast, max_completion_tokens=1200,        # room even if the model thinks first (300 ran out: empty answer)
-        extra_body={"reasoning": {"enabled": False}} if p.name == "compat" else None,   # OpenRouter: answer, don't think
-        messages=[{"role": "user", "content": [{"type": "text", "text": prompt},
-                                               {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}])
+              'Reply with JSON only, on one line: {"x": <int>, "y": <int>, "what": "<at most 6 words>"} giving the centre '
+              'of the thing to click as a position on a 0-1000 grid, where 0 is the left or top edge and 1000 is the right '
+              'or bottom edge (never image pixels). If it is not visible, reply {"x": null}.')
+    resp = await _ask(p, prompt, b64)                     # 1200 tokens: room even if the model thinks first (300 ran out: empty answer)
     raw = (resp.choices[0].message.content or "").strip()
     m = re.search(r"\{.*\}", raw, re.S)
     try:
         d = json.loads(m.group(0)) if m else {}
     except ValueError:
         d = {}
-    if not isinstance(d.get("x"), (int, float)) or not isinstance(d.get("y"), (int, float)):
+    spot = _pixels(d, img.width, img.height)
+    if not spot:
         log.info("LOOK %r: not found in %.2f s (%s)", target[:60], time.perf_counter() - t0, raw[:120])
         return None
-    x, y = ox + round(d["x"] * scale), oy + round(d["y"] * scale)
+    x, y = ox + spot[0], oy + spot[1]
     log.info("LOOK %r -> (%d, %d) %r in %.2f s via %s", target[:60], x, y, str(d.get("what", ""))[:60],
              time.perf_counter() - t0, p._fast)
     return x, y, str(d.get("what") or "")
@@ -158,12 +200,9 @@ async def _find(p, hwnd: int, words: str) -> tuple[int, int, str] | None:
               "top to bottom then left to right (skip ads; skip Shorts only when normal videos are also shown). If the screen already IS what they asked for (that page or video is already open), reply {\"x\": null, \"already\": true}. A name ('the rust in "
               "100 seconds video', 'Fireship channel') means the item whose title or name best matches it. "
               'Reply with JSON only, on one line: {"x": <int>, "y": <int>, "what": "<its title or name as shown, at most 6 words>"} '
-              'at the centre of that item, or {"x": null, "why": "<at most 8 words>"} if it is not on this screen.')
-    resp = await p._get().chat.completions.create(
-        model=p._fast, max_completion_tokens=1200,        # room even if the model thinks first (300 ran out: empty answer)
-        extra_body={"reasoning": {"enabled": False}} if p.name == "compat" else None,   # OpenRouter: answer, don't think
-        messages=[{"role": "user", "content": [{"type": "text", "text": prompt},
-                                               {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}])
+              'at the centre of that item as a position on a 0-1000 grid, where 0 is the left or top edge and 1000 is the '
+              'right or bottom edge (never image pixels), or {"x": null, "why": "<at most 8 words>"} if it is not on this screen.')
+    resp = await _ask(p, prompt, b64)                     # 1200 tokens: room even if the model thinks first (300 ran out: empty answer)
     raw = (resp.choices[0].message.content or "").strip()
     m = re.search(r"\{.*\}", raw, re.S)
     try:
@@ -173,11 +212,12 @@ async def _find(p, hwnd: int, words: str) -> tuple[int, int, str] | None:
     if d.get("already"):
         log.info("ACT %r: already open (%.2f s)", words[:60], time.perf_counter() - t0)
         return ALREADY
-    if not isinstance(d.get("x"), (int, float)) or not isinstance(d.get("y"), (int, float)):
+    spot = _pixels(d, img.width, img.height)
+    if not spot:
         log.info("ACT %r: not on screen in %.2f s (finish=%s) %s", words[:60], time.perf_counter() - t0,
                  resp.choices[0].finish_reason, raw[:140] or "(empty answer)")
         return NOT_THERE if ("x" in d and d.get("x") is None) else None
-    x, y = ox + round(d["x"] * scale), oy + round(d["y"] * scale)
+    x, y = ox + spot[0], oy + spot[1]
     what = str(d.get("what") or "it")
     t1 = time.perf_counter()
     fine = await _refine(p, img, (ox, oy), (x, y), what, words)     # a close-up at full size: the first guess can be ~40 px off
@@ -201,21 +241,17 @@ async def _refine(p, img, origin, point, what: str, words: str) -> tuple[int, in
     b64 = base64.b64encode(buf.getvalue()).decode()
     prompt = (f'Close-up ({crop.width}x{crop.height} px) of part of the screen. The user said "{words}" and the target is: {what}. '
               'Reply with JSON only, on one line: {"x": <int>, "y": <int>} at the centre of the clickable target in THIS '
-              'image (for a video, its thumbnail or its title), or {"x": null} if it is not in this image.')
+              'image (for a video, its thumbnail or its title), on a 0-1000 grid where 0 is the left or top edge and 1000 '
+              'is the right or bottom edge (never image pixels), or {"x": null} if it is not in this image.')
     try:
-        resp = await p._get().chat.completions.create(
-            model=p._fast, max_completion_tokens=600,
-            extra_body={"reasoning": {"enabled": False}} if p.name == "compat" else None,
-            messages=[{"role": "user", "content": [{"type": "text", "text": prompt},
-                                                   {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}])
+        resp = await _ask(p, prompt, b64, 600)
         raw = (resp.choices[0].message.content or "").strip()
         m = re.search(r"\{.*\}", raw, re.S)
         d = json.loads(m.group(0)) if m else {}
     except Exception as e:  # noqa: BLE001
         log.info("ACT refine failed: %s", e)
         return None
-    if not isinstance(d.get("x"), (int, float)) or not isinstance(d.get("y"), (int, float)):
+    spot = _pixels(d, crop.width, crop.height)
+    if not spot:
         return None
-    if not (0 <= d["x"] <= crop.width and 0 <= d["y"] <= crop.height):
-        return None
-    return ox + left + round(d["x"]), oy + top + round(d["y"])
+    return ox + left + spot[0], oy + top + spot[1]

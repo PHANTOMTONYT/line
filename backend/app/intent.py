@@ -53,10 +53,31 @@ LIST_PENDING = r"\b(what('?s| is| are)|show|list|any)\b.{0,15}\bpending\b|\bpend
 
 FILLER = r"(?:[\s,.!]+(?:please|sir|boss|it|that|now|na|ra|do it|send it|go ahead|do that|sure|don'?t|not now|send|kar do|karo|kardo|cheyyi|chey))*[\s,.!?]*$"
 
+# Saying yes to the card on the screen, however the recogniser spells it. First in the rule order because "stop
+# asking me for this" starts with "stop" (the cancel rule) and "I approved it" is a first-person statement the
+# speech gate otherwise reads as room talk -- on 22 Dec both got another "I'm waiting for your approval" instead.
+APPROVED = (
+    r"^(?:ok(?:ay)?|alright|fine)?[\s,.!]*(?:(?:i|we)\s+)?(?:have\s+)?(?:approv(?:e|ed|es)?|allow(?:ed)?)\b"
+    r"|\b(?:i|we)\s+(?:have\s+)?approv(?:e|ed)\b|\bapproved\s+(?:it|that|this)\b"
+    r"|\byou\s+have\s+my\s+(?:permission|approval|consent)\b|\bpermission\s+granted\b|\bconsider\s+it\s+done\b"
+    r"|^(?:ok(?:ay)?|alright|fine)?[\s,.!]*(?:go\s*ahead|proceed|do\s+it|send\s+it|allow\s+it)\b"
+)
+# A yes that also changes the policy: "stop asking me for this", "always approve", "keep default permissions".
+ALWAYS_APPROVE = (
+    r"\b(?:stop\s+asking|don'?t\s+ask\b|do\s+not\s+ask\b|no\s+need\s+to\s+ask|without\s+asking|"
+    r"always\s+(?:approve|allow|accept|do\s+it)|from\s+now\s+on\s+(?:approv\w*|allow)|"
+    r"keep\s+(?:the\s+)?default\s+permissions?|(?:full|complete|all|total)\s+permissions?|trust\s+mode)\b"
+)
+
 RULES: list[tuple[str, str, float]] = [
     # (intent, pattern, confidence) — first strong match wins per clause; order = priority
+    ("approve", ALWAYS_APPROVE, 0.95),
+    ("approve", APPROVED, 0.95),
+    # "stop talking" is about its voice, not about the work: that sentence never cancels a running task (22 Dec, the
+    # owner's barge-in). Anything else that starts with stop/cancel does.
     ("cancel", r"^(stop|cancel|wait|aapu|aapey|aagu|ruko|ruk jao|bas|enough|leave it|vaddule)\b"
-               r"(?:\s+(?:the |this )?(?:task|request|work|everything|all|this|talking|speaking))?" + FILLER, 0.95),
+               r"(?!\s+(?:the\s+)?(?:talking|speaking|voice|reading|talking to me))"
+               r"(?:\s+(?:the |this )?(?:task|request|work|everything|all|this))?" + FILLER, 0.95),
     # a yes/no only counts when it is the WHOLE reply ("okay, news" or "okay, can you scroll" is a new request, not an approval)
     ("decline", r"^(no|nope|don'?t|do not|vaddu|vadhu|nahi|nahin|mat|cancel that|not now)\b" + FILLER, 0.9),
     ("approve", r"^(yes|yeah|yep|ok(ay)?|sure|go ahead|send it|do it|haan|haa|ha ji|avunu|sare|sari|cheyyi|kar do|approve)\b" + FILLER, 0.9),
@@ -176,6 +197,9 @@ def classify_clause(text: str, active_device: str = "") -> Clause:
                           r"scroll|click|type|maximi[sz]e|minimi[sz]e)\b", t)
     if device == "desktop" and not app and len(t.split()) > 3 and not on_screen:      # a web job; things on the screen go to PC control
         return Clause(text, "device_task", 0.88, "tool:do_on_device", "desktop", {"instruction": text})
+    # "close all the 4 Chrome tabs" names a browser but asks to CLOSE: never open_app (21 Dec: it opened Chrome)
+    if re.search(r"\b(?:close|shut|quit|exit)\b", t) and re.search(r"\b(?:tabs?|windows?|browsers?|chrome|edge|brave|firefox)\b", t):
+        return Clause(text, "device_task", 0.8, "plan", device, {})
     if app and (re.search(PLAY, t) or query or len(t.split()) <= 3):
         dev = device or ("phone" if active_device == "phone" else "desktop")
         tool = "tool:open_on_phone" if dev == "phone" else "tool:open_on_laptop"
@@ -200,6 +224,15 @@ def classify_clause(text: str, active_device: str = "") -> Clause:
         return Clause(text, "task", 0.9, "plan", device, {})
     if re.search(r"\b(?:world news|global news|(?:whats|what.s|what is) (?:happening|going on) (?:in|around|across) the world|(?:top|latest|today.s) (?:world )?headlines)\b", t):
         return Clause(text, "web_search", 0.98, "tool:world_news", device, {})
+    # "search the web for X", "look up X", "google X", "find X online": a search the person asked for outright. Answered
+    # from the search_web tool (sources and dates) when a search key is connected; the words that asked for the search
+    # are not part of the query (21 Dec: "the web for" went into the Google URL).
+    from . import chain as _chain
+    from . import webintel
+    asked = _chain.search_parts(t)
+    if asked and asked[1] in ("", "google") and (asked[2] or re.match(r"^(?:please\s+|can\s+you\s+)?(?:search|google|look\s+up)\b", t, re.I)) \
+            and webintel.configured():
+        return Clause(text, "web_search", 0.92, "tool:search_web", device, {"query": asked[0]})
     if re.search(SEARCH, t) or re.search(r"^(what|who|when|where|why|how|which)\b.{6,}", t):
         return Clause(text, "web_search", 0.7, "tool:search_web", device, {"query": text})
     if re.fullmatch(r"(?:(?:thanks|thank you|thankyou|thx|dhanyavad(?:alu)?)[\s,.!?]*)+(?:so much|boss|friday)?[\s,.!?]*", t):

@@ -289,12 +289,8 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
                     first = hits[0].get("snippet") if hits else ""
                 replies.append(first or "I couldn't find anything on that.")
             elif route == "tool:answer_approval":
-                pend = db.query("SELECT id, title FROM approvals WHERE status = 'pending' ORDER BY created_at DESC LIMIT 1")
-                if pend:
-                    approvals.decide(pend[0]["id"], c["intent"] == "approve", note=f"said: {c['text']}")
-                    replies.append(("Done — approved: " if c["intent"] == "approve" else "Okay, not doing: ") + pend[0]["title"])
-                else:
-                    replies.append("There's nothing waiting for your OK right now.")
+                # The card in front of the person is the one their words resolve ("I approved it", "always approve").
+                replies.append(approvals.answer_latest(c["intent"] == "approve", c["text"]))
             elif route == "tool:world_news":
                 from .tools_ext import world_news
                 news = json.loads(await world_news("major world news today"))
@@ -303,11 +299,8 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
                     f"{item['source']} reports: {item['title']}." for item in items[:3]
                 ) or "I couldn't retrieve current headlines. Try again in a moment.")
             elif route == "tool:cancel":
-                act = db.query("SELECT id FROM tasks WHERE status IN ('CREATED','PLANNING','RUNNING','SYNTHESIZING') "
-                               "ORDER BY created_at DESC LIMIT 1")
-                if act:
-                    supervisor.cancel(act[0]["id"])
-                replies.append("Stopped." if act else "Nothing is running.")
+                from . import instant
+                replies.append(await instant.stop_running())    # says "Stopped" only when a task really stopped
             elif route == "tool:run_pending":
                 replies.append(run_pending(c["device"] or device or devices.active() or "desktop"))
             elif route == "tool:list_pending":
@@ -330,14 +323,19 @@ async def _handle(text: str, *, device: str, source: str, language: str | None, 
     if plan_parts:
         instruction = " and ".join(c["text"] for c in plan_parts)
         if len(plan_parts) == 1 and plan_parts[0]["intent"] == "email_summary":
-            plan_task = mcp_tools.summarize_inbox(instruction, language or "en-IN",
-                                                  source="background" if mixed else source, session_id=session_id)
+            digest = mcp_tools.summarize_inbox(instruction, language or "en-IN",
+                                               source="background" if mixed else source, session_id=session_id)
+            if digest.get("status") == "not_connected":      # no mailbox: one sentence now, never a silent background agent
+                replies.append(digest["message"])
+            else:
+                plan_task = digest
         else:
             plan_task = supervisor.submit(instruction, source="background" if mixed else source, language=language,
                                           origin_device=device or None, session_id=session_id,
                                           record_reply=session_id is not None)
-        task_ids.append(plan_task["id"])
-        replies.append("On it — my agents are working on that.")
+        if plan_task:
+            task_ids.append(plan_task["id"])
+            replies.append("On it — my agents are working on that.")
     if desktop_media:
         desktop_urls.extend(await asyncio.gather(*desktop_media))
     if desktop_urls:
@@ -389,13 +387,23 @@ def engage(device: str) -> str:
 
 
 def record_quick_task(text: str, reply: str, u: dict, device: str, *, session_id: str | None = None,
-                      language: str | None = None) -> dict:
-    """Fast-path requests still appear in Activity/trace as a completed task."""
+                      language: str | None = None, source: str = "text", speech: list[str] | None = None) -> dict:
+    """Fast-path requests still appear in Activity/trace as a completed task.
+
+    A spoken request gets one short sentence to say out loud (`spoken`) and the whole answer on screen (`details`); the
+    sentences that already left while the turn was running are listed too, so the client speaks only the rest."""
     ts = db.now()
+    from .voice import spoken_short
+    said = spoken_short(reply) if source == "voice" else reply
+    result = {"spoken": said, "details_markdown": reply, "agents": [], "artifacts": [], "follow_ups": [],
+              "routed": [{k: c[k] for k in ("intent", "route", "device")} for c in u["clauses"]]}
+    if speech:
+        result["speech"] = [p for p in speech if p in said]
+    if source == "voice" and said != reply:
+        result["details"] = reply
     t = {"id": db.new_id("task"), "instruction": text, "language": language or "en-IN", "source": "quick", "status": "COMPLETED",
          "plan": {"intent": [c["intent"] for c in u["clauses"]]}, "error": None, "created_at": ts, "updated_at": ts,
-         "result": {"spoken": reply, "details_markdown": reply, "agents": [], "artifacts": [], "follow_ups": [],
-                    "routed": [{k: c[k] for k in ("intent", "route", "device")} for c in u["clauses"]]},
+         "result": result,
          "session_id": session_id or sessions.current_id(), "origin_device": device or None, "target_device": None}
     db.insert("tasks", t)
     bus.publish("task.completed", t["result"], task_id=t["id"])

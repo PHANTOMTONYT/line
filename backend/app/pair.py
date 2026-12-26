@@ -14,6 +14,7 @@ from urllib.parse import quote
 from fastapi import Request
 from fastapi.responses import HTMLResponse, Response
 
+from . import guard
 from .config import settings
 
 
@@ -29,11 +30,15 @@ def _lan_ip() -> str:
 
 
 def base_url(request: Request) -> str:
-    """The address another device should use to reach this server."""
+    """The address another device should use to reach this server.
+
+    Only claim the Wi-Fi address when Line is actually reachable there (HOST=0.0.0.0). On the default loopback bind
+    the old code still printed and encoded the LAN address, so the QR led a phone to a port nothing answers on and
+    the page hid the fact that pairing was never going to work."""
     host = request.headers.get("x-forwarded-host") or request.headers.get("host") or f"localhost:{settings.port}"
     proto = request.headers.get("x-forwarded-proto") or request.url.scheme
     name, _, port = host.partition(":")
-    if name in {"localhost", "127.0.0.1", "0.0.0.0", "[::1]"}:
+    if guard.is_loopback(name) and guard.on_network():
         host = f"{_lan_ip()}:{port or settings.port}"
     return f"{proto}://{host}"
 
@@ -43,7 +48,7 @@ def authed(request: Request) -> bool:
     if not settings.app_token:
         return True
     given = request.headers.get("x-equal-token") or request.query_params.get("token") or ""
-    return given == settings.app_token
+    return guard.same_token(given)
 
 
 def pair_url(request: Request) -> str:
@@ -79,11 +84,26 @@ a{color:inherit}.btn{display:inline-block;padding:13px 20px;border-radius:12px;b
 """
 
 
+LAN_NOTE = """
+<p class="lead" style="margin:0 0 10px"><b>This Line answers on this computer only.</b></p>
+<p>That is the safe default: nothing else on your Wi-Fi can reach it. To add your phone, put these two lines in
+<code>.env</code> and restart Line, then reload this page for the code to scan:</p>
+<p><span class="addr">HOST=0.0.0.0</span><br><span class="addr">APP_TOKEN=&lt;32+ random characters&gt;</span></p>
+<p style="font-size:13px">Make one with <code>python -c "import secrets;print(secrets.token_hex(32))"</code>. Line will
+not open itself to the network without it.</p>
+"""
+
+
 def home_html(request: Request) -> str:
     link = pair_url(request)
     shown = base_url(request)
     tokq = f"?token={quote(settings.app_token)}" if settings.app_token and authed(request) else ""
-    qr = qr_svg(link)
+    qr = qr_svg(link) if guard.on_network() else ""
+    phone_card = f"""<div class="qr">{qr}</div>
+<h2>Scan to connect your phone</h2>
+<p>Point your camera here. It joins this Line and shares its memory.</p>
+<p>A second phone or laptop? Scan the same code.</p>
+<p><span class="addr">{escape(shown)}</span></p>""" if guard.on_network() else f"""<h2>Your phone can't reach this Line yet</h2>{LAN_NOTE}"""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Line</title>{FONTS}<style>{STYLE}
 .wrap{{min-height:100vh;display:grid;grid-template-columns:1.15fr 1fr;gap:56px;align-items:center;max-width:1180px;margin:0 auto;padding:48px 32px}}
@@ -116,11 +136,7 @@ footer{{margin-top:36px;color:var(--muted);font-size:13px}}
 <footer>Built by Suggala Sai Preetham &middot; Equal AI BUILDERS '26</footer>
 </section>
 <section class="card">
-<div class="qr">{qr}</div>
-<h2>Scan to connect your phone</h2>
-<p>Point your camera here. It joins this Line and shares its memory.</p>
-<p>A second phone or laptop? Scan the same code.</p>
-<p><span class="addr">{escape(shown)}</span></p>
+{phone_card}
 </section></main></body></html>"""
 
 

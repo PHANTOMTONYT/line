@@ -44,3 +44,17 @@ def test_parse_expands_recurring_and_all_day_events():
 def test_not_configured_means_no_events_and_no_network():
     import asyncio
     assert asyncio.run(gcal.events()) == [] and not gcal.configured()
+
+
+def test_my_calendar_says_it_cannot_see_the_calendar_instead_of_there_are_no_events():
+    import asyncio
+    import json
+
+    from app import mcp_tools
+
+    out = json.loads(asyncio.run(mcp_tools.my_calendar(days=7)))
+    assert out["calendar_connected"] is False
+    assert out["events"] == []
+    assert out["message"].startswith("Google Calendar isn't connected, so I can't see your calendar")
+    assert "You → API keys" in out["message"]
+    assert "never say there is nothing scheduled" in out["note"].lower()

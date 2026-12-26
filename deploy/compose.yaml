@@ -7,6 +7,7 @@ services:
     restart: unless-stopped
     environment:
       APP_ENV: production
+      HOST: 0.0.0.0          # inside the container only; this file publishes 127.0.0.1:8080 to the host
       ANONYMIZED_TELEMETRY: "false"
       APP_TOKEN: ${APP_TOKEN:?Set APP_TOKEN}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}

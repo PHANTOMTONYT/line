@@ -49,7 +49,7 @@ async def split(text: str) -> list[str]:
     t0 = time.perf_counter()
     resp = await p._get().chat.completions.create(
         model=p._fast, max_completion_tokens=500,
-        extra_body={"reasoning": {"enabled": False}} if p.name == "compat" else None,
+        extra_body=p.no_think(),          # OpenRouter only: answer, don't think
         messages=[{"role": "system", "content": _PROMPT}, {"role": "user", "content": text}])
     raw = (resp.choices[0].message.content or "").strip()
     m = re.search(r"\{.*\}", raw, re.S)

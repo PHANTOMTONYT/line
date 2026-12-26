@@ -11,6 +11,7 @@ Invariants:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import traceback
@@ -34,6 +35,13 @@ def _reply_language(code: str | None) -> str:
 
 
 TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "SKIPPED"}
+
+# A plan is bounded like everything else: each worker step, and the whole task. On overrun the task stops and answers with
+# what it actually got (measured, 22 Dec: "send an email to Raj" sat 300 s on one question card and the person heard
+# nothing for 5.7 minutes).
+WORKER_BUDGET_S = 60.0        # one sub-agent step, model calls and tools included
+PLAN_BUDGET_S = 90.0          # the whole planned task: plan + workers + answer
+SPOKEN_PLAN_BUDGET_S = 45.0   # ...for a spoken request, where someone is standing there waiting
 
 
 class PlanStep(BaseModel):
@@ -180,19 +188,49 @@ class Supervisor:
 
     async def _run(self, task: dict, attachments: list[dict], plan: "Plan | None" = None,
                    record_reply: bool = False) -> None:
+        budget = SPOKEN_PLAN_BUDGET_S if task["source"] in ("voice", "media") else PLAN_BUDGET_S
+        budget = min(budget, float(settings.task_timeout_s))
         try:
-            await asyncio.wait_for(self._execute(task, attachments, plan, record_reply), timeout=settings.task_timeout_s)
+            await asyncio.wait_for(self._execute(task, attachments, plan, record_reply), timeout=budget)
         except asyncio.CancelledError:
             self._cancel_runs(task["id"])
             self._set_task(task, status="CANCELLED", error="Cancelled by user")
         except asyncio.TimeoutError:
             self._cancel_runs(task["id"])
-            self._set_task(task, status="FAILED", error=f"Timed out after {settings.task_timeout_s}s")
+            self._timed_out(task, budget, record_reply)
         except Exception as e:
             log.error("task %s crashed: %s\n%s", task["id"], e, traceback.format_exc())
             self._set_task(task, status="FAILED", error=str(e)[:500])
         finally:
             self._tasks.pop(task["id"], None)
+
+    def _timed_out(self, task: dict, budget: float, record_reply: bool) -> None:
+        """Out of time: say what was done and what was not, from the run records themselves. Never "Timed out" alone."""
+        runs = db.query("SELECT role, title, status, output, error FROM agent_runs WHERE task_id = ? ORDER BY created_at",
+                        [task["id"]])
+        done, left = [], []
+        for r in runs:
+            summary = ((json.loads(r["output"]) if isinstance(r["output"], str) else r["output"]) or {}).get("summary")
+            if r["status"] == "COMPLETED":
+                done.append(summary or r["title"] or r["role"])
+            elif r["status"] not in TERMINAL:
+                left.append(r["title"] or r["role"])
+        if done and left:
+            spoken = f"I got as far as {', '.join(done[:2])}; {', '.join(left[:2])} did not finish."
+        elif done:
+            spoken = f"I finished {', '.join(done[:2])}, but ran out of time before the answer."
+        elif left:
+            spoken = f"I ran out of time before {', '.join(left[:2])} finished."
+        else:
+            spoken = "I ran out of time before anything was done."
+        result = {"spoken": voice.spoken_short(spoken) if task["source"] in ("voice", "media") else spoken,
+                  "details_markdown": "\n".join(f"- **{r['title'] or r['role']}**: {r['status'].lower()}"
+                                                + (f" — {r['error']}" if r.get("error") else "") for r in runs) or spoken,
+                  "follow_ups": [], "agents": [], "artifacts": [], "budget_s": budget}
+        self._set_task(task, status="COMPLETED", result=result, error=None)
+        if record_reply or task["source"] != "voice":
+            self._record_reply(task, result["details_markdown"])
+        bus.publish("task.completed", result, task_id=task["id"])
 
     def _cancel_runs(self, task_id: str) -> None:
         for r in db.query("SELECT id, status FROM agent_runs WHERE task_id = ?", [task_id]):
@@ -353,8 +391,10 @@ class Supervisor:
                         agent_id=run["id"], actor=run["role"])
             ctx = WorkerContext(task, run, deps, snapshot)
             try:
-                output = await runner(ctx)
+                output = await asyncio.wait_for(runner(ctx), timeout=WORKER_BUDGET_S)
                 return self._finish(run, "COMPLETED", output=output)
+            except asyncio.TimeoutError:
+                return self._finish(run, "FAILED", error=f"Stopped after its {WORKER_BUDGET_S:.0f} s budget")
             except asyncio.CancelledError:
                 self._finish(run, "CANCELLED", error="Cancelled")
                 raise
@@ -421,6 +461,8 @@ class Supervisor:
         spoken = await voice.only_allowed(syn.spoken, plan.language)
         if not spoken:                                                   # never speak a language outside Telugu and English
             spoken = re.sub(r"[*_`#>-]+", "", syn.details_markdown).strip()[:400] or "Done."
+        if task["source"] in ("voice", "media"):
+            spoken = voice.spoken_short(spoken)                          # one sentence out loud, the rest on screen
         return {"spoken": spoken, "details_markdown": syn.details_markdown, "follow_ups": syn.follow_ups,
                 "agents": agents, "artifacts": [{k: a[k] for k in ("id", "kind", "name", "url")} for a in artifacts],
                 "provider": llm.last_provider}

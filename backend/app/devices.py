@@ -40,7 +40,8 @@ def request_device(device: str, *, allow_phone: bool = False):
         _request_device.reset(token)
 
 
-PC_TOOLS = frozenset({"open_on_laptop", "send_link_to_laptop", "open_windows_side_by_side", "arrange_windows", "open_app"})
+PC_TOOLS = frozenset({"open_on_laptop", "send_link_to_laptop", "open_windows_side_by_side", "arrange_windows", "open_app",
+                      "close_tabs", "close_windows"})
 
 
 def target() -> str:

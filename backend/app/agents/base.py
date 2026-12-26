@@ -13,6 +13,9 @@ from ..config import settings
 from ..events import bus
 
 
+SPOKEN_APPROVAL_S = 20    # a spoken request does not sit on a question card for the full five minutes
+
+
 class WorkerError(Exception):
     """A worker failed in a way that should be reported (not retried blindly)."""
 
@@ -25,6 +28,9 @@ class WorkerContext:
         self.memory_context = memory_context
         self.language = task.get("language") or "en-IN"
         self.user_typed: set[str] = set()   # values the USER typed this task (trusted for routing by the gate)
+        # How long a question card may hold this task. A spoken turn is a person standing there waiting, so it does not
+        # sit on a card for five minutes: it says what it has and the card stays open for later.
+        self.approval_s = SPOKEN_APPROVAL_S if task.get("source") in ("voice", "media") else None
 
     # ---- identity ----------------------------------------------------------------
     @property
@@ -70,7 +76,7 @@ class WorkerContext:
         try:
             decision = await approvals.request(task_id=self.task_id, agent_id=self.agent_id, kind="approval",
                                                action_type=action_type, risk=risk, title=title, target=target,
-                                               payload=payload)
+                                               payload=payload, timeout=self.approval_s)
         finally:
             db.update("agent_runs", "id", self.agent_id, {"status": "RUNNING"})
             self.emit("agent.status", status="RUNNING")
@@ -89,7 +95,7 @@ class WorkerContext:
                 task_id=self.task_id, agent_id=self.agent_id, kind="clarification", action_type=f"fill.{slot}",
                 risk="low", title=question, target=context,
                 payload={"slot": slot, "allow_custom": allow_custom, "input_type": input_type, "placeholder": placeholder},
-                options=options or [])
+                options=options or [], timeout=self.approval_s)
         except approvals.ApprovalRejected:
             return None
         finally:

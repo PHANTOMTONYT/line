@@ -17,7 +17,15 @@ async def world_news(topic: str = "", period: str = "day") -> str:
     """What is happening right now: recent news with sources and dates. `topic` can be a subject ("Indian budget",
     "cricket", "RBI rates"); empty gives the top headlines for India and the world. period is day or week. Use this
     for 'what's happening', 'any news on...', 'what's going on with...'. Give the user the two or three facts that
-    matter most and name the source; say when the answer is from the fallback search (no dates)."""
+    matter most and name the source; say when the answer is from the fallback search (no dates).
+    With no news provider connected it returns `provider: "none"` and a `message`: say that sentence, and never present
+    page titles as headlines."""
+    if not webintel.configured():
+        # A basic metasearch returns page titles ("reuters.com reports: World News / Latest Top Stories"), which read as
+        # news but are not: with no key, say what is missing instead (21 Dec audit).
+        sentence = ("No news provider is connected, so I can't read today's news. "
+                    "Add a Tavily key in You → API keys (http://localhost:8080/app2/#you).")
+        return _j({"provider": "none", "configured": False, "answer": sentence, "message": sentence, "results": []})
     try:
         out = await webintel.news(topic, period)
         webintel.announce("world_news", [r["source"] for r in out["results"]])
@@ -388,7 +396,10 @@ async def market_today(topic: str = "") -> str:
     'how is the stock market today', 'is the market up or down', 'how is Nifty', 'what's happening in the markets'. It
     tries Groww's own index prices first, then reads Groww's market pages. Say the figures and name Groww as the source;
     if it is the web fallback, say there were no live index prices."""
-    out: dict = {"source": "groww"}
+    out: dict = {"source": "groww", "groww_connected": groww.configured()}
+    if not out["groww_connected"]:      # no key is not "the market is quiet": say what is missing and where it goes
+        from .mcp_tools import keys_hint
+        out["message"] = f"Groww isn't connected, so I have no live index prices. {keys_hint()}"
     if groww.configured():
         try:
             raw = await groww.call("get_ltp", exchange_trading_symbols=("NSE_NIFTY", "BSE_SENSEX"), segment="CASH")
@@ -499,6 +510,32 @@ async def arrange_windows(app: str = "", count: int = 0) -> str:
     if not windows_layout.available():
         return _j({"status": "failed", "error": "Arranging windows needs Line running on the user's Windows PC."})
     return _j(await asyncio.to_thread(windows_layout.tile_existing, app, count))
+
+
+@tool
+async def close_tabs(count: int = 1) -> str:
+    """Close tabs in the browser window the user has in front on the PC, the way Control+W does (never Line's own
+    bar). count 1 closes the tab that is showing, 2 closes it and the next two, 0 closes EVERY tab in that window:
+    that also closes the window, so tell the user the window closed. For "close this tab", "close the next two
+    tabs", "close all tabs". A tab you cannot name by its title: ask which ones when the request is about content."""
+    import asyncio
+    from . import instant, windows_layout
+    if not windows_layout.available():
+        return _j({"status": "failed", "error": "Closing tabs needs Line running on the user's Windows PC."})
+    return _j(await asyncio.to_thread(instant.close_tabs, count))
+
+
+@tool
+async def close_windows(app: str = "", count: int = 0) -> str:
+    """Close whole windows on the PC the way their X button does (it asks the app to quit; it never kills a process).
+    `app` is a browser name ("chrome", "edge", "brave", "firefox"): every window of it closes; empty closes the window
+    in front. `count` closes only the front-most N windows. For "close chrome", "close all the Chrome windows",
+    "close this window". For tabs inside a window use close_tabs."""
+    import asyncio
+    from . import instant, windows_layout
+    if not windows_layout.available():
+        return _j({"status": "failed", "error": "Closing windows needs Line running on the user's Windows PC."})
+    return _j(await asyncio.to_thread(instant.close_windows, app, count))
 
 
 @tool

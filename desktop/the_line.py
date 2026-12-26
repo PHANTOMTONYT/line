@@ -10,9 +10,12 @@ Run:  desktop/.venv/Scripts/python desktop/the_line.py      (backend must be run
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import pathlib
 import json
+import socket
+import sys
 import threading
 import time
 import urllib.request
@@ -21,13 +24,16 @@ from urllib.parse import urlsplit
 
 import webview
 
-BACKEND = os.getenv("LINE_URL", f"http://127.0.0.1:{os.getenv('PORT', '8080')}").rstrip("/")
+PORT = int(os.getenv("PORT", "8080"))
+BACKEND = os.getenv("LINE_URL", f"http://127.0.0.1:{PORT}").rstrip("/")
 TOKEN = os.getenv("APP_TOKEN", "")
 HEADERS = {"X-Equal-Token": TOKEN} if TOKEN else {}
 W, PILL_H = 440, 46
 H_COLLAPSED, H_MAX = PILL_H, 470
 RADIUS = 12                      # corner radius in CSS px; overlay.html uses the same value
 RIGHT_GAP, TOP_GAP = 16, 12      # the bar opens in the top-right corner, clear of the screen edge
+QUIT_WAIT = 12.0                 # how long the server's port may take to close before the stop is forced
+TIDY_WAIT = 8.0                  # and then how long its own shutdown may take to finish before what is left is forced
 
 
 def _shape(win: "webview.Window", sections: list[tuple[int, int]]) -> None:
@@ -54,6 +60,17 @@ def _shape(win: "webview.Window", sections: list[tuple[int, int]]) -> None:
 
 
 DESKTOP_DIR = pathlib.Path(__file__).resolve().parent
+
+
+def _line_procs():
+    """The rules for "which process is Line's" live once, beside the backend (`backend/app/line_procs.py`), and the bar
+    loads that one file: it is standard library only, so this venv can run it on its own."""
+    path = DESKTOP_DIR.parent / "backend" / "app" / "line_procs.py"
+    spec = importlib.util.spec_from_file_location("line_procs", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["line_procs"] = module          # dataclasses reads its module back from sys.modules
+    spec.loader.exec_module(module)
+    return module
 
 
 def _keep_on_top(win: "webview.Window") -> None:
@@ -89,6 +106,7 @@ class LineApi:
         self.orb = None                       # the round look: a native glowing circle (orb.py)
         self.style = "bar"
         self.head_shown = False
+        self.quitting = False
 
     def move_by(self, dx: float, dy: float = 0) -> None:
         """Free drag anywhere on screen, kept fully visible."""
@@ -143,6 +161,94 @@ class LineApi:
         except OSError:
             pass
 
+    # ---- quitting for real: the bar's menu, and a spoken "close yourself" (Line asks for it on the heartbeat) ----
+    def quit_line(self) -> bool:
+        """Stop Line completely: this bar, the server, the PC-control helper and the voice agent.
+
+        Called by the bar's right-click menu and by a spoken "close yourself" / "quit" / "shut down". It returns at
+        once (the page needs an answer) and the stop runs on its own thread, because the last thing it does is end
+        this process."""
+        if self.quitting:
+            return True
+        self.quitting = True
+        threading.Thread(target=self._quit, name="line-quit", daemon=False).start()
+        return True
+
+    def show_menu(self) -> None:
+        """The circle's right-click: open the bar and drop its menu (Hide, Quit Line)."""
+        self.head_click(True)
+        try:
+            if self.win:
+                self.win.run_js("void window.showLineMenu?.()")
+        except Exception as e:
+            print("menu:", e)
+
+    def _quit(self) -> None:
+        started = time.monotonic()
+        self._note("quit asked")
+        procs, mine = None, []
+        try:
+            procs = _line_procs()
+            mine = [p.pid for p in procs.line_processes() if p.role.startswith("the server")]
+        except Exception as e:                       # the server's copy is unreadable: still leave nothing running
+            self._note(f"line_procs unreadable: {e}")
+        tidy = False
+        try:                                          # 1. ask the server to stop; it closes voice, agents and MCP itself
+            request = urllib.request.Request(f"{BACKEND}/api/v1/line/quit?by=bar", data=b"", method="POST", headers=HEADERS)
+            urllib.request.urlopen(request, timeout=5).read()
+            tidy = self._wait_port_free(QUIT_WAIT)     # it stops listening first...
+            if tidy and procs is not None:
+                tidy = self._wait_exit(procs, mine, TIDY_WAIT)    # ...then closes voice and the agents, then goes
+        except OSError as e:
+            self._note(f"the server did not answer the quit ({e}); stopping what is left")
+        if procs is not None:                         # 2. force only what the tidy way out left behind
+            try:
+                report = procs.stop_line(skip={os.getpid()}, grace=1.5 if tidy else 0.5)
+                stopped = ", ".join(f"{p['pid']} {p['role']}" for p in report["stopped"]) or "nothing else"
+                self._note(f"server stopped tidily: {tidy}; asked to close: {stopped}; "
+                           f"forced: {[f['pid'] for f in report['forced']]}; left: {report['left']}")
+            except Exception as e:
+                self._note(f"stopping the rest failed: {e}")
+        self._note(f"quit took {time.monotonic() - started:.1f}s")
+        try:                                          # 3. and the bar itself, last: it is what just did all of that
+            if self.win:
+                self.win.destroy()
+        except Exception as e:
+            self._note(f"window: {e}")
+        sys.stdout.flush()
+        os._exit(0)
+
+    def _wait_exit(self, procs, pids: list[int], seconds: float) -> bool:
+        """Give the server the rest of its tidy shutdown before anything is forced."""
+        end = time.monotonic() + seconds
+        left = [pid for pid in pids if pid != os.getpid()]
+        while left and time.monotonic() < end:
+            left = [pid for pid in left if procs.alive(pid)]
+            time.sleep(0.1)
+        return not left
+
+    def _wait_port_free(self, seconds: float) -> bool:
+        """uvicorn stops listening before it closes voice and the agents: wait for the port, then a moment more."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.settimeout(0.5)
+                if probe.connect_ex(("127.0.0.1", PORT)) != 0:
+                    time.sleep(0.6)
+                    return True
+            time.sleep(0.2)
+        return False
+
+    def _note(self, what: str) -> None:
+        """A .pyw has no console, and a quit that goes wrong must not vanish: one line per step in backend/data/quit.log."""
+        try:
+            logs = DESKTOP_DIR.parent / "backend" / "data"
+            logs.mkdir(parents=True, exist_ok=True)
+            with open(logs / "quit.log", "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {what}\n")
+        except OSError:
+            pass
+
     def _sync_visibility(self, visible: bool) -> None:
         if not self.win or self.visible == visible:
             return
@@ -166,9 +272,11 @@ def _follow_visibility(api: LineApi) -> None:
             with urllib.request.urlopen(request, timeout=3) as response:
                 body = json.load(response)
             visible = body["visible"]
-            for command in body.get("commands") or []:          # the server asks this PC to do something (open a link)
+            for command in body.get("commands") or []:          # the server asks this PC to do something
                 if command.get("cmd") == "open_url":
                     api.open_link(str(command.get("url") or ""))
+                elif command.get("cmd") == "quit":               # a spoken "close yourself": the same stop as the menu
+                    api.quit_line()
             api._sync_visibility(visible)
             api.set_style(body.get("style") or "bar")
             if api.orb and api.head_shown:            # brighter, faster glow while agents work
@@ -260,11 +368,11 @@ def main() -> None:
                                 on_top=True, transparent=False, background_color="#FFFFFF",   # shape = SetWindowRgn, never a black backdrop
                                 easy_drag=False, resizable=False, shadow=False, focus=True, min_size=(W, H_COLLAPSED))
     api.win = win
-    win.expose(api.move_by, api.resize_sections, api.open_link)
+    win.expose(api.move_by, api.resize_sections, api.open_link, api.quit_line)
     win.events.shown += lambda: _shape(win, api.sections)
     try:
         from orb import Orb
-        api.orb = Orb(lambda: api.head_click(True), diameter=58)
+        api.orb = Orb(lambda: api.head_click(True), diameter=58, on_right_click=api.show_menu)
     except Exception as exc:                      # Pillow missing etc.: the bar still works, the round look falls back to it
         print("round look unavailable:", exc)
 

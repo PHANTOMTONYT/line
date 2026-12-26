@@ -26,6 +26,14 @@ class OpenAICompatible:
     def configured(self) -> bool:
         return bool(self._api_key and self._smart)
 
+    def no_think(self) -> dict | None:
+        """Turn off an OpenRouter reasoning model's thinking, so it answers instead of spending the budget.
+
+        Only OpenRouter understands `reasoning`; every other OpenAI-compatible endpoint rejects the unknown field
+        outright (Gemini's OpenAI layer: HTTP 400 `Unknown name "reasoning": Cannot find field`, which killed every
+        look-and-click on 21 Dec). So this is gated on the address, never on the provider's name."""
+        return {"reasoning": {"enabled": False}} if "openrouter.ai" in (self._base_url or "") else None
+
     def _get(self) -> AsyncOpenAI:
         if self._client is None:
             self._client = AsyncOpenAI(api_key=self._api_key, base_url=self._base_url, timeout=120,
@@ -68,6 +76,8 @@ class OpenAICompatible:
                     if "reasoning" not in str(e).lower():
                         raise
             self._effort_unsupported = True      # not a reasoning model: nothing to turn off
+        if reasoning == "off" and self.no_think():
+            kwargs["extra_body"] = self.no_think()   # OpenRouter only: answer instead of thinking
         resp = await self._get().chat.completions.create(**kwargs)
         return (resp.choices[0].message.content or "").strip()
 

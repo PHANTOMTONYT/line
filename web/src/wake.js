@@ -3,8 +3,11 @@
 //   addressed:  the sentence starts with the assistant's name ("Hey Friday, ...", "Line, ..."), in English, Telugu or Hindi.
 //               The speech recognizer spells the name many ways ("Hey Frida", "Hey Fryday", "హే ఫ్రైడే"), so the first words
 //               are compared by edit distance, not exact text.
-//   follow-up:  within FOLLOW_UP_S of its last answer, you can keep talking without the name
-export const FOLLOW_UP_S = 25;
+//   follow-up:  within FOLLOW_UP_S of its last answer, you can keep talking without the name. It is generous on
+//               purpose: this is one person at one PC, and a correction ("I meant the other one") arriving 40 s later
+//               is still meant for Line -- the cost of being wrong here is a reply, the cost of silence is the owner
+//               talking to a machine that pretends to listen.
+export const FOLLOW_UP_S = 60;
 const GREET = new Set(["hey", "hi", "hello", "ok", "okay", "yo", "hai", "hay", "హే", "హేయ్", "హాయ్", "ఓకే", "హలో", "हे", "हाय", "ओके"]);
 const FRIDAY = ["friday", "ఫ్రైడే", "ఫ్రైడె", "ఫ్రైడా", "फ्राइडे", "फ्राईडे", "फ्रायडे"];
 const LINE = ["line", "లైన్", "లయిన్", "लाइन", "लायन"];

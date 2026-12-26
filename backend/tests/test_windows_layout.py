@@ -18,7 +18,16 @@ def test_tools_are_listed_for_the_pc_only():
     from app.mcp_tools import mcp
     specs = {t.name for t in asyncio.run(mcp.list_tools())}
     assert "open_windows_side_by_side" in specs and "arrange_windows" in specs
-    assert {"open_windows_side_by_side", "arrange_windows"} <= devices.PC_TOOLS
+    assert "close_tabs" in specs and "close_windows" in specs
+    assert {"open_windows_side_by_side", "arrange_windows", "close_tabs", "close_windows"} <= devices.PC_TOOLS
+
+
+def test_browser_names_map_to_process_images():
+    assert windows_layout.exe_name("chrome") == "chrome.exe"
+    assert windows_layout.exe_name("Google Chrome") == "chrome.exe"
+    assert windows_layout.exe_name("edge") == "msedge.exe"
+    assert windows_layout.exe_name("brave") == "brave.exe"
+    assert windows_layout.exe_name("firefox.exe") == "firefox.exe"
 
 
 def test_tile_intent_fast_path():

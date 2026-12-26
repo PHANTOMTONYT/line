@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import math
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -96,19 +97,168 @@ def _exe_of(hwnd) -> str:
         _kernel32.CloseHandle(h)
 
 
+FRAME_CLASS = "ApplicationFrameWindow"        # the shell window that hosts a Store app (Calculator, Settings, Photos)
+CONTENT_CLASS = "Windows.UI.Core.CoreWindow"  # the app's own window inside that frame
+NEVER_CLOSE = {"line", "the line", "program manager"}      # Line's own bar, and the desktop itself
+WS_EX_TOOLWINDOW, WS_CAPTION, DWMWA_CLOAKED = 0x00000080, 0x00C00000, 14
+
+
+def _class_of(hwnd) -> str:
+    buf = ctypes.create_unicode_buffer(256)
+    _user32.GetClassNameW(hwnd, buf, 256)
+    return buf.value
+
+
+def _title_of(hwnd) -> str:
+    n = _user32.GetWindowTextLengthW(hwnd)
+    buf = ctypes.create_unicode_buffer(n + 1)
+    _user32.GetWindowTextW(hwnd, buf, n + 1)
+    return buf.value
+
+
+def _hosted(hwnd) -> str:
+    """The exe of the Store app drawn inside a frame window: ApplicationFrameHost.exe owns the frame, but the app
+    (calculatorapp.exe) owns what is inside it, so an untitled frame still belongs to a named app."""
+    if _class_of(hwnd) != FRAME_CLASS:
+        return ""
+    exe = ""
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(child, _):
+        nonlocal exe
+        if not exe and _class_of(child) == CONTENT_CLASS:
+            exe = _exe_of(child)
+        return True
+    _user32.EnumChildWindows(hwnd, cb, 0)
+    return exe
+
+
+def _app_key(name: str) -> str:
+    """"CalculatorApp.exe", "calculator.exe" and "Calculator" all key to "calculator": one app said three ways."""
+    s = re.sub(r"[^a-z0-9]", "", (name or "").lower().removesuffix(".exe"))
+    return s[:-3] if len(s) > 4 and s.endswith("app") else s
+
+
+def _title_says(title: str, name: str) -> bool:
+    """The title ends with the app's name ("... - Notepad", "Calculator"), so a spoken name finds a window whose
+    process is called something else."""
+    return bool(name) and len(name) >= 3 and bool(
+        re.search(rf"(?:^|[\s\-–—:|]+){re.escape(name.strip())}\s*$", (title or "").strip(), re.I))
+
+
+def _is_app_window(hwnd, title: str) -> bool:
+    """A window a person could mean when they name an app: not a tray icon, an overlay, a hidden helper or a
+    window on another virtual desktop. Only asked about windows with no title, which is where Windows keeps the
+    helpers it never means to be closed."""
+    if (title or "").strip().lower() in NEVER_CLOSE or _user32.GetWindow(hwnd, 4):
+        return False
+    if (_user32.GetWindowLongW(hwnd, -20) & 0xFFFFFFFF) & WS_EX_TOOLWINDOW:
+        return False
+    cloaked = ctypes.c_int(0)
+    if (_dwm.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0
+            and cloaked.value):
+        return False
+    return bool((_user32.GetWindowLongW(hwnd, -16) & 0xFFFFFFFF) & WS_CAPTION) or _class_of(hwnd) == FRAME_CLASS
+
+
 def windows_of(exe: str) -> list[int]:
-    """Visible, titled, top-level windows of a process image name (e.g. chrome.exe), in Z-order (front first)."""
+    """Visible top-level windows of an app, in Z-order (front first). `exe` is a process image name ("chrome.exe")
+    or the app's spoken name ("calculator").
+
+    A Store app is not its own window: ApplicationFrameHost.exe draws the frame and CalculatorApp.exe owns what is
+    inside it, so the frame is matched on the process hosted in it, and on the title it shows. A window with no
+    title still counts when it is a real app window: the title-only enumeration answered "No open calculator
+    windows to close" with the Calculator on screen (22 Dec), because no window of that app is called
+    "calculator.exe" and an untitled one was invisible to it."""
+    key = _app_key(exe)
+    spoken = bool((exe or "").strip()) and not exe.strip().lower().endswith(".exe")
+    name = (exe or "").strip().removesuffix(".exe") if spoken else ""
     found: list[int] = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def cb(hwnd, _):
-        if (_user32.IsWindowVisible(hwnd) and _user32.GetWindowTextLengthW(hwnd) > 0
-                and not _user32.GetWindow(hwnd, 4)                 # GW_OWNER: skip popups and dialogs
-                and _exe_of(hwnd) == exe.lower()):
+        if not _user32.IsWindowVisible(hwnd):
+            return True
+        title = _title_of(hwnd)
+        if not title and not _is_app_window(hwnd, title):
+            return True                                            # untitled helper: never an app's window
+        if title.strip().lower() in NEVER_CLOSE or _user32.GetWindow(hwnd, 4):    # GW_OWNER: popups, dialogs
+            return True
+        if (_app_key(_exe_of(hwnd)) == key or _app_key(_hosted(hwnd)) == key
+                or _title_says(title, name)):
             found.append(hwnd)
         return True
     _user32.EnumWindows(cb, 0)
     return found
+
+
+def app_windows(app: str) -> tuple[str, list[int]]:
+    """The open windows of a spoken app name, front-most first, and the app's own name for saying so
+    ("calc" -> "Calculator", which is what the Start menu and the window title call it)."""
+    name = (app or "").strip()
+    hs = windows_of(name)
+    if not hs:                                     # "calc", "webcam", "alarm": the Start menu knows the real name
+        try:
+            from . import app_launch
+            found = app_launch.find(name)
+        except Exception:
+            found = None
+        if found and found["name"].strip().lower() != name.lower():
+            more = windows_of(found["name"])
+            if more:
+                return found["name"], more
+    return name, hs
+
+
+WM_CLOSE = 0x0010
+
+
+def close_window(hwnd: int) -> bool:
+    """Ask one window to close the way its X button does (WM_CLOSE to the window itself, never a process kill)."""
+    if not hwnd or not _user32.IsWindow(hwnd):
+        return False
+    _user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+    return True
+
+
+def gone(hwnds, wait: float = 4.0) -> tuple[int, int]:
+    """(closed, still open) once the windows are gone or `wait` s pass, whichever comes first."""
+    left = {h for h in hwnds if h}
+    end = time.monotonic() + wait
+    while left and time.monotonic() < end:
+        time.sleep(0.1)
+        left = {h for h in left if _user32.IsWindow(h)}
+    return len(hwnds) - len(left), len(left)
+
+
+def exe_name(app: str) -> str:
+    """'chrome', 'google chrome', 'edge', 'brave', 'firefox', or an exe name -> the process image name."""
+    name = (app or "").strip().lower().replace(".exe", "")
+    for prefix, (exe, _paths) in BROWSERS.items():
+        if NAMES.get(name, "").startswith(prefix) or exe[:-4] == name:
+            return exe
+    return name + ".exe"
+
+
+def close_windows(app: str = "", count: int = 0, wait: float = 4.0) -> dict:
+    """Close whole windows like the X button: every window of `app` (default: the default browser), or the
+    front-most `count` of them. Returns what really closed."""
+    if app.strip():
+        shown, hs = app_windows(app)               # a spoken name ("calculator") or an exe name ("chrome.exe")
+        shown = shown.replace(".exe", "")
+    else:
+        exe = os.path.basename(browser_exe("") or "")
+        if not exe:
+            return {"status": "failed", "error": "I couldn't tell which browser is open on this PC."}
+        shown, hs = exe.replace(".exe", ""), windows_of(exe)
+    if count:
+        hs = hs[:count]
+    if not hs:
+        return {"status": "failed", "error": f"No open {shown} windows to close."}
+    for h in hs:
+        close_window(h)
+    closed, left = gone(hs, wait)
+    return {"status": "closed" if not left else "partly", "app": shown, "closed": closed, "still_open": left}
 
 
 def _work_area() -> tuple[int, int, int, int]:

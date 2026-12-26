@@ -18,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 
-from . import approvals, browser_runtime, browser_use_runner, context_ingest, db, keystore, line, memory, seed, voice
+from . import approvals, browser_runtime, browser_use_runner, context_ingest, db, guard, keystore, line, memory, seed, turntime, voice
 from .config import REPO_DIR, settings
 from .events import bus, task_events
 from .llm import llm
@@ -39,6 +39,7 @@ STATIC = Path(__file__).resolve().parent / "static"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    guard.check_bind()               # never serve an open port: loopback, or a network bind with a token
     if settings.app_env == "production" and (len(settings.app_token) < 24 or settings.app_token.startswith("replace-with-")):
         raise RuntimeError("A random APP_TOKEN of at least 24 characters is required in production")
     keystore.load()                 # keys pasted on the Setup page win over .env
@@ -104,7 +105,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Line", version="1.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# The app, the bar and the phone all load from this same server, so the browser needs no cross-origin grant beyond
+# Line's own addresses. A wildcard here let any website the owner visits read this API's answers back.
+app.add_middleware(CORSMiddleware, allow_origins=guard.cors_origins(), allow_methods=["*"], allow_headers=["*"])
 
 try:  # MCP tools (FastMCP) in-process, so they share memory, the supervisor and the phone bridge
     from .mcp_tools import mcp as _mcp
@@ -116,7 +119,9 @@ except Exception as _e:  # backend still works without MCP
 @app.middleware("http")
 async def require_mcp_token(request: Request, call_next):
     if request.url.path == "/mcp" or request.url.path.startswith("/mcp/"):
-        if settings.app_token and request.headers.get("x-equal-token") != settings.app_token:
+        if not guard.origin_allowed(request):
+            return Response(status_code=403)
+        if settings.app_token and not guard.same_token(request.headers.get("x-equal-token")):
             return Response(status_code=401)
         from . import devices
         with devices.request_device(request.headers.get("x-equal-device", "")):
@@ -125,10 +130,16 @@ async def require_mcp_token(request: Request, call_next):
 
 
 def auth(request: Request) -> None:
+    """The gate every API route depends on.
+
+    Order matters: a foreign web page is refused first (guard.check_origin), so a localhost scan from a malicious page
+    gets nothing even when no token is configured; then the token, compared in constant time. An empty token still
+    means "open", but only because guard.check_bind refuses to start a network bind without one (loopback only)."""
+    guard.check_origin(request)
     if not settings.app_token:
         return
     token = request.headers.get("x-equal-token") or request.query_params.get("token")
-    if token != settings.app_token:
+    if not guard.same_token(token):
         raise HTTPException(401, "invalid or missing device token")
     from . import clients
     clients.touch(request)                      # remember which device used the token (see the You page)
@@ -142,6 +153,16 @@ API = "/api/v1"
 def health():
     return {"ok": True, "llm": llm.active(), "browser_mode": settings.browser_mode,
             "voice": voice.configured(), "telephony": settings.telephony_enabled}
+
+
+@app.get(f"{API}/doctor", dependencies=[Depends(auth)])
+async def doctor(probe: bool = Query(True)):
+    """What Line is missing right now, in plain words (the same report as `python -m app.doctor`).
+
+    `probe=0` answers from what the running server already knows (the bar's heartbeat, PC control's state) without
+    calling any provider, so the command line tool can ask it and then run its own probes."""
+    from . import doctor as _doctor
+    return await _doctor.run(live=True, probe=probe)
 
 
 @app.get(f"{API}/config", dependencies=[Depends(auth)])
@@ -210,6 +231,22 @@ async def line_visibility(request: Request, body: LineVisibility):
     return {"available": True, "visible": body.visible, "style": line.style()}
 
 
+@app.post(f"{API}/line/quit", dependencies=[Depends(auth)])
+def line_quit(request: Request, by: str = ""):
+    """Quit Line: nothing it started keeps running - the bar, this server, PC control and the voice agent.
+
+    A graceful request first, so this server finishes what it is serving and closes voice, agents and MCP the tidy way;
+    a forced stop is only the timeout fallback. `by=bar` means the bar is running that stop and will end this process
+    itself, so the fallback waits longer; anything else (the web app) leaves this server to finish the job."""
+    if not (line_local(request) or line_remote()):
+        raise HTTPException(403, "Line bar runs on this computer.")
+    said = line.request_quit("Closing Line.")
+    from_bar = by == "bar"
+    line.stop_serving(force_after=line.SERVER_FORCE_BAR if from_bar else line.SERVER_FORCE)
+    log.info("QUIT asked by %s: stopping the server and everything Line started", "the bar" if from_bar else by or "the app")
+    return {"quitting": True, "said": said}
+
+
 @app.get(f"{API}/agents/load", dependencies=[Depends(auth)])
 def agents_load():
     """Agents working now (out of the limit) and memory: shown under the Line bar."""
@@ -266,11 +303,50 @@ async def create_task(body: TaskIn, request: Request):
     device = request.headers.get("x-equal-device") or ("phone" if "native=1" in (request.headers.get("referer") or "") else "")
     surface = request.headers.get("x-equal-surface") or ("phone" if device == "phone" else "web")
     started = perf_counter()
-    task = await _run_task(body, device, surface)
+    turn = turntime.start(surface, body.source)
+    turn.note(capture_ms=_capture_ms(request))
+    speech = turntime.begin_speech(None)
+    if (clip := turntime.take_transcription(None)):
+        turn.ms.update({k: v for k, v in clip.items() if k in ("stt", "audio_ms")})
+        turn.note(stt_model=clip.get("stt_model") or None)
+    try:
+        task = await _run_task(body, device, surface)
+    finally:
+        turntime.end_speech(None)
     bus.publish("turn.timing", {"surface": surface, "status": task["status"],
                                 "ms": round((perf_counter() - started) * 1000)},
                 task_id=task["id"], session_id=task["session_id"], actor="api")
+    stages = turn.summary()
+    stages["status"] = task["status"]
+    result = task.get("result") or {}
+    stages["spoken_chars"] = len(result.get("spoken") or "")
+    stages["audio_s"] = result.get("audio_s") or 0
+    bus.publish("voice.timing", stages, task_id=task["id"], session_id=task["session_id"], actor="api")
+    log.info("  TURN  " + _stage_line(stages))
     return task
+
+
+def _capture_ms(request: Request) -> int | None:
+    """How long the client's microphone took to hear and close the sentence. The client knows; the server can only be told."""
+    try:
+        return int(request.headers.get("x-equal-capture-ms") or 0) or None
+    except ValueError:
+        return None
+
+
+_STAGE_ORDER = ("capture_ms", "audio_ms", "stt", "routing", "model", "ttft", "tools", "answer", "tts", "first_audio", "total")
+
+
+def _stage_line(stages: dict) -> str:
+    """One line per request in line.log: every stage of the round trip, in the order it happens."""
+    parts = [f"{k.removesuffix('_ms') if k.endswith('_ms') and k != 'ttft' else k}={int(stages[k])}ms"
+             for k in _STAGE_ORDER if stages.get(k)]
+    if stages.get("answered_by"):
+        parts.append(f"answered_by={stages['answered_by']}")
+    if stages.get("spoken_chars"):
+        parts.append(f"spoken={stages['spoken_chars']}ch"
+                     + (f"/{stages['audio_s']}s" if stages.get("audio_s") else ""))
+    return " ".join(parts)
 
 
 async def _run_task(body: TaskIn, device: str, surface: str):
@@ -293,8 +369,12 @@ async def _run_task(body: TaskIn, device: str, surface: str):
                                  attachments=body.attachments, origin_device=device or None,
                                  session_id=session_id, record_reply=True)
     from . import router
-    out = await router.handle(body.instruction, device=device, source=body.source, language=language,
-                              session_id=session_id, desktop_links_on_client=device == "desktop" and surface == "line")
+    with turntime.span("routing"):
+        out = await router.handle(body.instruction, device=device, source=body.source, language=language,
+                                  session_id=session_id, desktop_links_on_client=device == "desktop" and surface == "line")
+    if (agent_out := out.get("agent")) and isinstance(agent_out, dict):
+        turntime.note(answered_by=agent_out.get("timing", {}).get("answered_by") or "model",
+                      steps=agent_out.get("steps"), halted=agent_out.get("halted") or None)
     links = {"desktop_urls": out["desktop_urls"]} if out["desktop_urls"] else {}
     if out["plan_task"]:
         return {**out["plan_task"], **links}
@@ -305,7 +385,8 @@ async def _run_task(body: TaskIn, device: str, surface: str):
     if body.source == "voice" and not demo and (out.get("agent") is None or language == "en-IN"):
         reply = await voice.localize_reply(reply, body.instruction, language)
     task = router.record_quick_task(body.instruction, reply, out["understood"], device,
-                                    session_id=session_id, language=language)
+                                    session_id=session_id, language=language, source=body.source,
+                                    speech=(out.get("agent") or {}).get("speech") if isinstance(out.get("agent"), dict) else None)
     if surface != "live-call":
         sessions.add_turn("assistant", reply, device, {"task_id": task["id"], "surface": surface}, session_id=session_id)
     return {**task, **links}
@@ -574,7 +655,7 @@ class SpeakIn(BaseModel):
 
 @app.post(f"{API}/voice/transcribe", dependencies=[Depends(auth)])
 async def transcribe(request: Request, audio: UploadFile = File(...), language: str | None = Form(None),
-                     keyterms: bool | None = Form(None)):
+                     keyterms: bool | None = Form(None), echo_of: str | None = Form(None)):
     if request.headers.get("x-equal-surface") == "web" and request.headers.get("x-equal-mic") != "2":
         # An old web page left open (it predates the wake word, the auto-off and the bar taking over the mic): its open
         # microphone must not keep sending audio. Refuse it, with a message that says why.
@@ -590,18 +671,27 @@ async def transcribe(request: Request, audio: UploadFile = File(...), language: 
     try:
         timeout = 10 if request.headers.get("x-equal-surface") == "line" else 45
         if keyterms is None:
-            # Off by default (18 Dec test, same audio): with hints, "a bit" became "Sabitha", "art of" became "Haritha"
-            # (contact names) and "my GitHub" grew "my Latha 5 mails"; with none, all six demo lines came out right,
-            # the channel name included. Ask for them explicitly (keyterms=true) only where they help.
-            keyterms = False
+            # On by default since 22 Dec, with a list of words rather than of names: the 18 Dec failure (with hints,
+            # "a bit" became "Sabitha" and "art of" became "Haritha") was a list of contact names, and the bar was then
+            # left with no hints at all -- which is why "YouTube" arrived as "the tube". vocab.py keeps the hints to
+            # app names, sites, command words and the owner's own names; a recogniser that knows the word does not
+            # have to be corrected afterwards.
+            keyterms = True
         result = await voice.transcribe(data, audio.filename or "audio.wav", audio.content_type or "audio/wav",
-                                        language, use_keyterms=keyterms, timeout=timeout)
+                                        language, use_keyterms=keyterms, timeout=timeout,
+                                        talk_key=request.headers.get("x-equal-talk-key") == "1",
+                                        followup=request.headers.get("x-equal-followup") == "1",
+                                        echo_of=echo_of)
         trace.update(model=result.get("model"), language=result.get("language_code"), ok=True)
         return result
     except voice.VoiceUnavailable as e:
         raise HTTPException(503, str(e))
     finally:
-        bus.publish("voice.timing", {**trace, "ms": round((perf_counter() - started) * 1000)},
+        ms = round((perf_counter() - started) * 1000)
+        audio_ms = round((voice.wav_stats(data) or (0.0, 0.0))[0] * 1000)
+        turntime.note_transcription(session_id, ms, audio_ms, chars=len((locals().get("result") or {}).get("text") or ""),
+                                    model=str(trace.get("model") or ""))
+        bus.publish("voice.timing", {**trace, "ms": ms, "audio_ms": audio_ms, "chars": trace.get("chars") or 0},
                     actor="voice", session_id=session_id)
 
 
@@ -617,11 +707,24 @@ async def speak(body: SpeakIn, request: Request):
         raise HTTPException(503, str(e))
     finally:
         model = settings.sarvam_tts_model if settings.voice_provider == "sarvam" else settings.openai_tts_model
+        audio_s = (voice.wav_stats(wav) or (0.0, 0.0))[0] if ok else 0
         bus.publish("voice.timing", {"stage": "Speech synthesis", "provider": settings.voice_provider,
                                     "surface": request.headers.get("x-equal-surface", ""),
-                                    "model": model, "language": body.language, "ok": ok,
+                                    "model": model, "language": body.language, "ok": ok, "chars": len(body.text),
+                                    "audio_s": round(audio_s, 2),
                                     "ms": round((perf_counter() - started) * 1000)}, actor="voice")
     return Response(wav, media_type="audio/wav")
+
+
+@app.get(f"{API}/voice/live", dependencies=[Depends(auth)])
+async def voice_live():
+    """The sentences of the answer that already exist, for a client that speaks while the turn is still running.
+
+    The reply to POST /api/v1/tasks only arrives at the end, so a spoken turn used to be silent until every model and tool
+    call had finished. Sentences that are finished and backed by the turn's own tool results appear here first; the client
+    speaks them and speaks only the rest of the final reply. Empty outside a turn."""
+    from . import sessions
+    return turntime.partial_speech(None)
 
 
 @app.get(f"{API}/voice/token", dependencies=[Depends(auth)])
@@ -649,7 +752,12 @@ def voice_token(request: Request, device: str = "desktop"):
 @app.websocket(f"{API}/stream")
 async def stream(ws: WebSocket, token: str | None = Query(None), task_id: str | None = Query(None),
                  after: int = Query(0)):
-    if settings.app_token and token != settings.app_token:
+    # A WebSocket is not covered by CORS: any page the owner visits could open this one and read every event
+    # (spoken answers, tool arguments, memory) unless the Origin is checked here.
+    if not guard.origin_allowed(ws):
+        await ws.close(code=4403)
+        return
+    if settings.app_token and not guard.same_token(token):
         await ws.close(code=4401)
         return
     await ws.accept()
@@ -1291,8 +1399,20 @@ def pair_qr(request: Request):
 
 def run() -> None:
     import uvicorn
+    try:
+        guard.check_bind()           # refuse to bind an open door: one sentence, before anything listens
+    except RuntimeError as exc:
+        log.error("%s", exc)
+        print(f"\nLine did not start.\n\n{exc}\n", file=sys.stderr, flush=True)
+        raise SystemExit(2)
     # loop="none": keep asyncio's default loop (Proactor on Windows) so Playwright can spawn the browser.
-    server = uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port, loop="none", ws="websockets"))
+    # timeout_graceful_shutdown: a stop closes idle connections and gives live ones 4 s, then finishes. Without it
+    # uvicorn waits on an open connection forever (22 Dec: quitting Line left the server alive with its port already
+    # closed, and the next start refused to run).
+    server = uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port, loop="none", ws="websockets",
+                                           timeout_graceful_shutdown=4))
+    line.attach_server(server)       # quitting Line stops this server the tidy way, not with a kill
+    guard.redact_tokens()            # after uvicorn builds its loggers: no `token=` in the access log, ever
     os.environ["LINE_SERVING"] = "1"
     if sys.platform == "win32":
         _keep_accepting()
@@ -1370,6 +1490,9 @@ def _loop_watchdog(loop) -> None:
                 faulthandler.dump_traceback(file=f, all_threads=True)
         except OSError:
             pass
+        if line.quit_requested():                 # quitting: a "frozen" loop is the stop in progress, not a fault
+            hlog.info("not restarting: Line is being quit")
+            return
         hlog.error("SERVER FROZE: the main loop did not answer for 10 s; stacks saved to %s; restarting", path)
         for h in logging.getLogger().handlers:
             try:
@@ -1400,6 +1523,9 @@ def _listen_watchdog() -> None:
         except OSError:
             misses += 1
         if misses >= 3:
+            if line.quit_requested():             # the port closing is the quit, not a fault: never bring Line back by itself
+                logging.getLogger("equal").info("not restarting: Line is being quit")
+                return
             logging.getLogger("equal").error("server stopped accepting connections; restarting it")
             subprocess.Popen([sys.executable, "-m", "app.main"], cwd=str(Path(__file__).resolve().parent.parent),
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), stdin=subprocess.DEVNULL,
@@ -1408,5 +1534,67 @@ def _listen_watchdog() -> None:
             os._exit(0)
 
 
+_INSTANCE_MUTEX = None             # the open handle is the lock: it lives as long as this process
+
+
+def _claim_instance(wait_s: float = 8.0) -> bool:
+    """One Line per PC. Windows keeps the mutex for us, so a second start finds it and steps aside instead of loading
+    models, opening the database and fighting the first copy over the port (21 Dec: a second `python -m app.main` was
+    alive next to the one serving port 8080). The wait covers a restart, where the process being replaced is still
+    exiting."""
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    import time
+    from ctypes import wintypes
+    global _INSTANCE_MUTEX
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    deadline = perf_counter() + wait_s
+    while True:
+        handle = kernel.CreateMutexW(None, False, f"Local\\LineBackend-{settings.port}")
+        if handle and ctypes.get_last_error() != 183:          # ERROR_ALREADY_EXISTS: a live Line holds it
+            _INSTANCE_MUTEX = handle
+            return True
+        if handle:
+            kernel.CloseHandle(handle)
+        if perf_counter() >= deadline:
+            return False
+        time.sleep(0.5)
+
+
+def _port_in_use(wait_s: float = 10.0) -> bool:
+    """Something already answering where Line wants to listen (a restarting Line frees its port in milliseconds)."""
+    import socket
+    import time
+    deadline = perf_counter() + wait_s
+    while True:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(1.0)
+            in_use = s.connect_ex(("127.0.0.1", settings.port)) == 0
+        if not in_use:
+            return False
+        if perf_counter() >= deadline:
+            return True
+        time.sleep(0.5)
+
+
+def _refuse_second_copy() -> None:
+    """Say, in one plain sentence, why this copy is not starting. A second Line is not a fault: it is already running."""
+    if not _claim_instance():
+        said = (f"Line is already running on this PC (port {settings.port}), so this second copy did not start. "
+                f"Open http://localhost:{settings.port}/app2/ to use the one that is running.")
+    elif _port_in_use():
+        said = (f"Port {settings.port} is already in use by another program, so Line did not start. "
+                "Close that program, or set PORT to a free port in .env.")
+    else:
+        return
+    log.error("%s", said)
+    print(f"\n{said}\n", file=sys.stderr, flush=True)
+    raise SystemExit(0)
+
+
 if __name__ == "__main__":
+    _refuse_second_copy()
     run()
