@@ -409,7 +409,7 @@ def _title_hints(url: str) -> list[str]:
     else:
         name = _SITE_NAME.get(host, host.split(".")[0] if host else "")
     if host == "github.com" and path.strip("/") and not query:
-        return [path.strip("/").lower(), "github"]            # "GitHub - PHANTOMTONYT/line: ..."
+        return [path.strip("/").lower(), "github"]            # "GitHub - iamsaipreetham/line: ..."
     if host == "open.spotify.com" and "/search/" in path:
         query = unquote_plus(path.split("/search/", 1)[1])
     return [h for h in (query.strip().lower(), name) if h]

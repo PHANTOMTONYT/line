@@ -52,7 +52,7 @@ def test_corners_and_calculator_parsing():
     from app import app_launch as a
     req = parse("open 4 browsers. On the top left browser open youtube, top right open gmail, "
                 "left bottom corner open github and bottom right search for skydive")
-    assert req["urls"] == ["https://www.youtube.com/", "https://mail.google.com/", "https://github.com/PHANTOMTONYT/line", "skydive"]
+    assert req["urls"] == ["https://www.youtube.com/", "https://mail.google.com/", "https://github.com/iamsaipreetham/line", "skydive"]
     assert corners("in the bottom right browser search kotlin tutorial") == {3: "kotlin tutorial"}
     assert a.math_expr("30 plus 44") == "30+44" and a._value("30+44") == "74"
     assert a.math_expr("12 times 8") == "12*8" and a.math_expr("kotlin videos") is None

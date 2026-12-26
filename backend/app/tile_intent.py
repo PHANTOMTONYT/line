@@ -19,7 +19,7 @@ _SITES_OPEN = re.compile(r"\bopen\s+(.+?)\s+(?:side by side|next to each other|i
 _WHICH = re.compile(rf"\b(?:in|on|using|with)\s+({_BROWSERS})\b|\b({_BROWSERS})\b", re.I)
 _WITH_SITES = re.compile(r"\b(?:with|showing|for|of)\s+(.+)$", re.I)
 
-GITHUB = "https://github.com/PHANTOMTONYT/line"      # "open GitHub" / "open the GitHub link" opens the Line repo
+GITHUB = "https://github.com/iamsaipreetham/line"      # "open GitHub" / "open the GitHub link" opens the Line repo
 KNOWN = {
     "youtube": "https://www.youtube.com/", "gmail": "https://mail.google.com/", "mail": "https://mail.google.com/",
     "maps": "https://maps.google.com/", "google maps": "https://maps.google.com/", "spotify": "https://open.spotify.com/",

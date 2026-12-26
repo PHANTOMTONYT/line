@@ -1,3 +1,3 @@
 User-agent: *
 Allow: /
-Sitemap: https://phantomtonyt.github.io/line/sitemap.xml
+Sitemap: https://iamsaipreetham.github.io/line/sitemap.xml

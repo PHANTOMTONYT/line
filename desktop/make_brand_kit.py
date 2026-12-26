@@ -104,12 +104,12 @@ def main() -> None:
     # 8. A clean 16:9 end card for videos
     img, d = canvas(1920, 1080)
     img.alpha_composite(lockup(1100, 380), (410, 300))
-    centered(d, "github.com/PHANTOMTONYT/line", font(SANS, 46), 960, 740, GREY)
+    centered(d, "github.com/iamsaipreetham/line", font(SANS, 46), 960, 740, GREY)
     save(img, "video-end-card-1920x1080.png")
     img, d = canvas(1080, 1920)
     img.alpha_composite(mark(520, bg=None, scale=0.9, weight=0.045), (280, 560))
     centered(d, "Line", font(SERIF, 160), 540, 1080, INK)
-    centered(d, "github.com/PHANTOMTONYT/line", font(SANS, 44), 540, 1330, GREY)
+    centered(d, "github.com/iamsaipreetham/line", font(SANS, 44), 540, 1330, GREY)
     save(img, "video-end-card-1080x1920.png")
 
 

@@ -18,12 +18,12 @@
 
 **Let your coding agent do it** (Claude Code, Codex, Cursor, any agent that can run commands). Paste this:
 
-> Clone https://github.com/PHANTOMTONYT/line and follow the section "If you are a coding agent asked to install Line" in AGENTS.md. Ask me for any key you need, never print keys, and tell me when Line is running.
+> Clone https://github.com/iamsaipreetham/line and follow the section "If you are a coding agent asked to install Line" in AGENTS.md. Ask me for any key you need, never print keys, and tell me when Line is running.
 
 **Or do it yourself** (Windows 10/11, Python 3.11+):
 
 ```bat
-git clone https://github.com/PHANTOMTONYT/line
+git clone https://github.com/iamsaipreetham/line
 cd line
 install.bat
 ```
@@ -69,7 +69,7 @@ Line works on the devices you already own, so there is nothing to log in to agai
 
 **Sai Preetham**, who builds voice agents and is learning Rust in public.
 
-[LinkedIn](https://www.linkedin.com/in/saipreethamnoman) · [Instagram @quant.kid](https://www.instagram.com/quant.kid) · [GitHub](https://github.com/PHANTOMTONYT)
+[LinkedIn](https://www.linkedin.com/in/saipreethamnoman) · [Instagram @quant.kid](https://www.instagram.com/quant.kid) · [GitHub](https://github.com/iamsaipreetham)
 
 ## More
 

@@ -47,7 +47,7 @@ def test_tabs_any_names_any_count_and_corners():
 def test_reuse_title_hints():
     from app import windows_layout as w
     assert w._title_hints("https://www.youtube.com/results?search_query=Fireship") == ["fireship", "youtube"]
-    assert w._title_hints("https://github.com/PHANTOMTONYT/line") == ["phantomtonyt/line", "github"]
+    assert w._title_hints("https://github.com/iamsaipreetham/line") == ["iamsaipreetham/line", "github"]
     assert w._title_hints("https://www.google.com/maps/dir/Bangalore/Faridkot") == ["bangalore", "google maps"]
 
 
