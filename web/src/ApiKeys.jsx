@@ -146,7 +146,7 @@ export default function ApiKeys() {
               <label className="keylabel">Quick model (optional)<input value={custom.fast_model} placeholder="same as above" onChange={(e) => setCustom({ ...custom, fast_model: e.target.value })} /></label>
             </>}
             <label className="keylabel">Key<input type="password" autoComplete="off" value={custom.key} placeholder="Paste here" onChange={(e) => setCustom({ ...custom, key: e.target.value })} /></label>
-            <div className="actions"><button className="chip primary" disabled={busy} onClick={saveCustom}>Save &amp; test</button></div>
+            <div className="actions"><button className="chip primary" disabled={busy} onClick={() => saveCustom()}>Save &amp; test</button></div>
           </div>)}
 
         {msg && <p className={msg.bad ? "keymsg bad" : "keymsg"}>{msg.text}</p>}
