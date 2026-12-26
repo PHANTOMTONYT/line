@@ -69,14 +69,14 @@ def configured() -> bool:
 
 
 # Words this assistant hears all day. STT confuses short ones ("mails" heard as "minutes"), so they always go in as hints.
-ASSISTANT_TERMS = ["mails", "emails", "my last 5 mails", "inbox", "Gmail", "Hey Line", "Line", "YouTube", "Varun Mayya", "GitHub", "Maps", "Calculator", "Groww",
+ASSISTANT_TERMS = ["mails", "emails", "my last 5 mails", "inbox", "Gmail", "Hey Line", "Line", "YouTube", "GitHub", "Maps", "Calculator", "Groww",
                    "Zomato", "WhatsApp", "calendar", "reminder", "latest video", "world news", "summarize"]
 
 
 def keyterms(limit: int = 30) -> list[str]:
     """Hints for the speech recognizer: the assistant's own words only. Contact names were tried and removed: with hints the
     recognizer invents text on silence (measured: 3 of 6 silent clips), and a long list of names came back as a "message"."""
-    return list(ASSISTANT_TERMS)[:limit]
+    return (list(ASSISTANT_TERMS) + list(settings.speech_names))[:limit]
 
 
 def wav_stats(audio: bytes) -> tuple[float, float] | None:
@@ -273,14 +273,10 @@ def _openai_failure(exc: OpenAIError) -> str:
     return f"OpenAI audio request failed (HTTP {status})" if status else "OpenAI audio service could not be reached"
 
 
-# Names the recognizer keeps mishearing, fixed by hand ("Varun Mayya" comes back as "Varun Mahi").
-SPOKEN_FIXES = [(re.compile(r"\b[vb]a?run\s+(?:ma+h?i+|ma+y+a+h?|ma+i+|me+h?i+|ma+y+i+|mai+y+a+|mah+a+|maya+)\b", re.I), "Varun Mayya")]
-
-
 def fix_spoken(text: str) -> str:
-    for pattern, right in SPOKEN_FIXES:
-        text = pattern.sub(right, text or "")
-    return text
+    """Names from SPEECH_NAMES that the recognizer misheard (a name heard as a near-sounding one) are put back."""
+    from . import recent_names
+    return recent_names.mend(text or "", names=settings.speech_names, ratio=0.7)
 
 
 def _transcript(raw: str, language: str, probability: float | None, terms: int, model: str, correct: bool) -> dict:

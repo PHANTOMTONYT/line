@@ -115,7 +115,7 @@ async def click(hwnd: int, target: str) -> str | None:
 
 
 async def act(hwnd: int, words: str) -> str | None:
-    """The general case: the user's own words ("click this video", "open Varun Mayya's channel", "play the second one")
+    """The general case: the user's own words ("click this video", "open Fireship's channel", "play the second one")
     and a look at the window; the model decides which one thing they mean, the real pointer clicks it. Returns what was
     clicked, or None when it is not on the screen (the caller then does the normal thing)."""
     from .agent import _provider
@@ -155,8 +155,8 @@ async def _find(p, hwnd: int, words: str) -> tuple[int, int, str] | None:
               "Work out the ONE thing on screen they want clicked: a video, a channel name, a link, a button, a tab. "
               f"{pointer} 'This', 'that' or 'it' means the item under or nearest the pointer, or the most prominent one "
               "if the pointer is not on an item. 'First', 'second' and so on count the normal items of the main list, "
-              "top to bottom then left to right (skip ads; skip Shorts only when normal videos are also shown). If the screen already IS what they asked for (that page or video is already open), reply {\"x\": null, \"already\": true}. A name ('the art of "
-              "delegation video', 'Varun Mayya channel') means the item whose title or name best matches it. "
+              "top to bottom then left to right (skip ads; skip Shorts only when normal videos are also shown). If the screen already IS what they asked for (that page or video is already open), reply {\"x\": null, \"already\": true}. A name ('the rust in "
+              "100 seconds video', 'Fireship channel') means the item whose title or name best matches it. "
               'Reply with JSON only, on one line: {"x": <int>, "y": <int>, "what": "<its title or name as shown, at most 6 words>"} '
               'at the centre of that item, or {"x": null, "why": "<at most 8 words>"} if it is not on this screen.')
     resp = await p._get().chat.completions.create(

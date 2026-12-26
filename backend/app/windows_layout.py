@@ -390,7 +390,7 @@ _SITE_NAME = {"youtube.com": "youtube", "youtu.be": "youtube", "github.com": "gi
 
 
 def _title_hints(url: str) -> list[str]:
-    """Words the browser tab title will contain for this URL, e.g. ['varun mayya', 'youtube']."""
+    """Words the browser tab title will contain for this URL, e.g. ['fireship', 'youtube']."""
     from urllib.parse import parse_qs, unquote_plus, urlsplit
     u = urlsplit(url if "://" in url else "https://" + url)
     host = (u.hostname or "").removeprefix("www.")

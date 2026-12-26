@@ -55,7 +55,7 @@ async def handle(text: str, *, device: str = "", source: str = "text", language:
     from .textutil import strip_address
     text = strip_address(text)                    # "Hey Friday, ..." -> the request itself
     from . import recent_names
-    mended = recent_names.mend(text)              # "Arun Maya" -> "Varun Mayya" when that name was used lately (18 Dec)
+    mended = recent_names.mend(text)              # a near-miss of a name used lately -> that name (18 Dec)
     if mended != text:
         log.info("NAMES mended %r -> %r", text[:120], mended[:120])
         text = mended

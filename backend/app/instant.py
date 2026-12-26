@@ -220,7 +220,7 @@ _NAMED_VIDEO = re.compile(r"^(?:play|watch|open|show(?: me)?|put on)\s+(?:the\s+
 
 
 async def _play_named(words: str) -> str | None:
-    """'play the art of delegation video by Varun Mayya' when it is not on screen: YouTube's best match, opened (in a
+    """'play the rust in 100 seconds video by Fireship' when it is not on screen: YouTube's best match, opened (in a
     YouTube window already open, else a new one). Ordinals and 'this' never get here."""
     m = _NAMED_VIDEO.match(_norm(words))
     if not m or re.search(r"\b(?:this|that|it|first|second|third|last|next)\b", m.group(1)):
@@ -246,7 +246,7 @@ _CHANNEL = re.compile(r"^(?:open youtube and\s+)?(?:open|go to|show(?: me)?|take
 
 
 async def _open_channel(text: str) -> str | None:
-    """'open Varun Mayya's YouTube channel': the channel's real page (its handle, else YouTube's channel search), straight
+    """'open Fireship's YouTube channel': the channel's real page (its handle, else YouTube's channel search), straight
     to its videos, with no agent detour (18 Dec: the agent took 5 model calls and 16 s for this)."""
     if re.search(r"\b(?:and|also|then)\b|,", re.sub(r"^open youtube and\s+", "", _norm(text))):
         return None                                   # several requests: the multi split takes it (18 Dec)
@@ -280,7 +280,7 @@ _LATEST = re.compile(r"^(?:open|play|show(?: me)?|click(?: on)?|watch|put on)\s+
 
 
 async def _latest_video(text: str) -> str | None:
-    """'open Varun Mayya's latest video': his channel's Videos page (opened if it is not on screen), then the first
+    """'open Fireship's latest video': his channel's Videos page (opened if it is not on screen), then the first
     video there clicked like a person would (18 Dec: the agent's feed lookup failed and it pasted a link instead)."""
     t = re.sub(r"^(?:(?:so|yeah|now|okay|ok|and|then|please|great|nice|also|just)[\s,.!]+)+", "", _norm(text).rstrip(" .!"))
     if re.search(r"\b(?:and|also|then)\b|,", t):

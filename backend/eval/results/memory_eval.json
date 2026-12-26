@@ -32,10 +32,10 @@
    }
   },
   "latency_ms": {
-   "p50": 2.95,
-   "p95": 4.5
+   "p50": 2.1500000000000004,
+   "p95": 3.1
   },
-  "generated_at": "2026-12-18T17:49:34+05:30"
+  "generated_at": "2026-12-20T12:02:34+05:30"
  },
  "rows": [
   {
@@ -48,7 +48,7 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "TSSPDCL electricity bill of ₹1,240 for the Gachibowli flat is due on 21 Dec 2026 (from SMS)"
+    "top": "TSSPDCL electricity bill of ₹1,240 for the Gachibowli flat is due on 23 Dec 2026 (from SMS)"
    },
    "v2": {
     "hit1": true,
@@ -56,8 +56,8 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "TSSPDCL electricity bill of ₹1,240 for the Gachibowli flat is due on 21 Dec 2026 (from SMS)",
-    "ms": 2.9
+    "top": "TSSPDCL electricity bill of ₹1,240 for the Gachibowli flat is due on 23 Dec 2026 (from SMS)",
+    "ms": 2.1
    }
   },
   {
@@ -70,7 +70,7 @@
     "stale": false,
     "leak": true,
     "abstained": false,
-    "top": "HDFC credit card bill of ₹18,450 is due on 22 Dec 2026 (from SMS)"
+    "top": "HDFC credit card bill of ₹18,450 is due on 24 Dec 2026 (from SMS)"
    },
    "v2": {
     "hit1": true,
@@ -78,8 +78,8 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "HDFC credit card bill of ₹18,450 is due on 22 Dec 2026 (from SMS)",
-    "ms": 4.4
+    "top": "HDFC credit card bill of ₹18,450 is due on 24 Dec 2026 (from SMS)",
+    "ms": 2.9
    }
   },
   {
@@ -92,7 +92,7 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Flight 6E 2154 Hyderabad to Bengaluru on 27 Dec 2026 at 7:05 AM, PNR K7XQ2M (from email)"
+    "top": "Flight 6E 2154 Hyderabad to Bengaluru on 29 Dec 2026 at 7:05 AM, PNR K7XQ2M (from email)"
    },
    "v2": {
     "hit1": true,
@@ -100,8 +100,8 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Flight 6E 2154 Hyderabad to Bengaluru on 27 Dec 2026 at 7:05 AM, PNR K7XQ2M (from email)",
-    "ms": 2.9
+    "top": "Flight 6E 2154 Hyderabad to Bengaluru on 29 Dec 2026 at 7:05 AM, PNR K7XQ2M (from email)",
+    "ms": 1.9
    }
   },
   {
@@ -114,7 +114,7 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Gym membership at Cult Kondapur expires on 07 Jan 2027"
+    "top": "Gym membership at Cult Kondapur expires on 09 Jan 2027"
    },
    "v2": {
     "hit1": true,
@@ -122,8 +122,8 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Gym membership at Cult Kondapur expires on 07 Jan 2027",
-    "ms": 4.8
+    "top": "Gym membership at Cult Kondapur expires on 09 Jan 2027",
+    "ms": 3.1
    }
   },
   {
@@ -145,7 +145,7 @@
     "leak": false,
     "abstained": false,
     "top": "Electricity consumer number for the Gachibowli flat is 110234567 (TSSPDCL)",
-    "ms": 4.5
+    "ms": 3.0
    }
   },
   {
@@ -158,7 +158,7 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Dentist appointment at Apollo Dental, Kondapur on 20 Dec 2026 at 6:30 PM (from SMS)"
+    "top": "Dentist appointment at Apollo Dental, Kondapur on 22 Dec 2026 at 6:30 PM (from SMS)"
    },
    "v2": {
     "hit1": true,
@@ -166,8 +166,8 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Dentist appointment at Apollo Dental, Kondapur on 20 Dec 2026 at 6:30 PM (from SMS)",
-    "ms": 3.6
+    "top": "Dentist appointment at Apollo Dental, Kondapur on 22 Dec 2026 at 6:30 PM (from SMS)",
+    "ms": 2.2
    }
   },
   {
@@ -180,7 +180,7 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Amma called on 17 Dec 2026 asking about Diwali travel plans to Vijayawada"
+    "top": "Amma called on 19 Dec 2026 asking about Diwali travel plans to Vijayawada"
    },
    "v2": {
     "hit1": true,
@@ -188,8 +188,8 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Amma called on 17 Dec 2026 asking about Diwali travel plans to Vijayawada",
-    "ms": 1.8
+    "top": "Amma called on 19 Dec 2026 asking about Diwali travel plans to Vijayawada",
+    "ms": 1.1
    }
   },
   {
@@ -202,7 +202,7 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Calendar: Amma's birthday on 30 Dec 2026"
+    "top": "Calendar: Amma's birthday on 01 Jan 2027"
    },
    "v2": {
     "hit1": true,
@@ -210,8 +210,8 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Calendar: Amma's birthday on 30 Dec 2026",
-    "ms": 2.6
+    "top": "Calendar: Amma's birthday on 01 Jan 2027",
+    "ms": 1.7
    }
   },
   {
@@ -233,7 +233,7 @@
     "leak": false,
     "abstained": false,
     "top": "Ankit Sharma's daughter is called Meera",
-    "ms": 3.3
+    "ms": 2.1
    }
   },
   {
@@ -255,7 +255,7 @@
     "leak": false,
     "abstained": false,
     "top": "Priya Reddy's office is in Hitec City, Cyber Towers 4th floor",
-    "ms": 2.6
+    "ms": 1.6
    }
   },
   {
@@ -277,7 +277,7 @@
     "leak": false,
     "abstained": false,
     "top": "Raj Kumar prefers WhatsApp over email for quick questions",
-    "ms": 3.2
+    "ms": 2.2
    }
   },
   {
@@ -299,7 +299,7 @@
     "leak": false,
     "abstained": false,
     "top": "Ankit Sharma's new phone number is +91 98480 11223",
-    "ms": 2.7
+    "ms": 1.6
    }
   },
   {
@@ -321,7 +321,7 @@
     "leak": false,
     "abstained": false,
     "top": "Weekly team standup moved to Tuesdays at 11 AM",
-    "ms": 3.0
+    "ms": 1.9
    }
   },
   {
@@ -343,7 +343,7 @@
     "leak": false,
     "abstained": false,
     "top": "Atlas launch target moved to 12 December after the NPCI delay",
-    "ms": 4.2
+    "ms": 2.7
    }
   },
   {
@@ -365,7 +365,7 @@
     "leak": false,
     "abstained": false,
     "top": "House rent of ₹30,000 to Raj Malhotra is due on the 1st of every month (raised from ₹28,000)",
-    "ms": 3.7
+    "ms": 2.5
    }
   },
   {
@@ -387,7 +387,7 @@
     "leak": false,
     "abstained": false,
     "top": "Car loan EMI of ₹14,200 to HDFC is debited on the 5th of every month",
-    "ms": 4.7
+    "ms": 2.9
    }
   },
   {
@@ -400,7 +400,7 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Airtel Xstream broadband bill of ₹799 is due on 24 Dec 2026 (from SMS)"
+    "top": "Airtel Xstream broadband bill of ₹799 is due on 26 Dec 2026 (from SMS)"
    },
    "v2": {
     "hit1": true,
@@ -408,8 +408,8 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Airtel Xstream broadband bill of ₹799 is due on 24 Dec 2026 (from SMS)",
-    "ms": 3.4
+    "top": "Airtel Xstream broadband bill of ₹799 is due on 26 Dec 2026 (from SMS)",
+    "ms": 2.1
    }
   },
   {
@@ -422,7 +422,7 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Calendar: Amma's birthday on 30 Dec 2026"
+    "top": "Calendar: Amma's birthday on 01 Jan 2027"
    },
    "v2": {
     "hit1": true,
@@ -430,7 +430,7 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Calendar: Atlas launch review with Priya Reddy on 19 Dec 2026, 4:00 PM",
+    "top": "Calendar: Atlas launch review with Priya Reddy on 21 Dec 2026, 4:00 PM",
     "ms": 1.6
    }
   },
@@ -444,7 +444,7 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Jio postpaid bill of ₹599 was paid on 15 Dec 2026 (from SMS)"
+    "top": "Jio postpaid bill of ₹599 was paid on 17 Dec 2026 (from SMS)"
    },
    "v2": {
     "hit1": true,
@@ -452,8 +452,8 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Jio postpaid bill of ₹599 was paid on 15 Dec 2026 (from SMS)",
-    "ms": 3.3
+    "top": "Jio postpaid bill of ₹599 was paid on 17 Dec 2026 (from SMS)",
+    "ms": 2.8
    }
   },
   {
@@ -466,7 +466,7 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Swiggy order from Paradise Biryani delivered on 17 Dec 2026 (from notification)"
+    "top": "Swiggy order from Paradise Biryani delivered on 19 Dec 2026 (from notification)"
    },
    "v2": {
     "hit1": true,
@@ -474,8 +474,8 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Swiggy order from Paradise Biryani delivered on 17 Dec 2026 (from notification)",
-    "ms": 3.0
+    "top": "Swiggy order from Paradise Biryani delivered on 19 Dec 2026 (from notification)",
+    "ms": 3.1
    }
   },
   {
@@ -497,7 +497,7 @@
     "leak": false,
     "abstained": false,
     "top": "Raj Kumar owns the payments API integration on Project Atlas",
-    "ms": 3.4
+    "ms": 3.3
    }
   },
   {
@@ -510,7 +510,7 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Amazon order 'Noise-cancelling headphones' is out for delivery today, 18 Dec 2026 (from SMS)"
+    "top": "Amazon order 'Noise-cancelling headphones' is out for delivery today, 20 Dec 2026 (from SMS)"
    },
    "v2": {
     "hit1": true,
@@ -518,8 +518,8 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Amazon order 'Noise-cancelling headphones' is out for delivery today, 18 Dec 2026 (from SMS)",
-    "ms": 2.9
+    "top": "Amazon order 'Noise-cancelling headphones' is out for delivery today, 20 Dec 2026 (from SMS)",
+    "ms": 2.6
    }
   },
   {
@@ -532,7 +532,7 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Dentist appointment at Apollo Dental, Kondapur on 20 Dec 2026 at 6:30 PM (from SMS)"
+    "top": "Dentist appointment at Apollo Dental, Kondapur on 22 Dec 2026 at 6:30 PM (from SMS)"
    },
    "v2": {
     "hit1": true,
@@ -540,7 +540,7 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Dentist appointment at Apollo Dental, Kondapur on 20 Dec 2026 at 6:30 PM (from SMS)",
+    "top": "Dentist appointment at Apollo Dental, Kondapur on 22 Dec 2026 at 6:30 PM (from SMS)",
     "ms": 2.9
    }
   },
@@ -563,7 +563,7 @@
     "leak": false,
     "abstained": false,
     "top": "House rent of ₹30,000 to Raj Malhotra is due on the 1st of every month (raised from ₹28,000)",
-    "ms": 1.7
+    "ms": 1.5
    }
   },
   {
@@ -576,7 +576,7 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Airtel Xstream broadband bill of ₹799 is due on 24 Dec 2026 (from SMS)"
+    "top": "Airtel Xstream broadband bill of ₹799 is due on 26 Dec 2026 (from SMS)"
    },
    "v2": {
     "hit1": true,
@@ -584,8 +584,8 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Airtel Xstream broadband bill of ₹799 is due on 24 Dec 2026 (from SMS)",
-    "ms": 2.2
+    "top": "Airtel Xstream broadband bill of ₹799 is due on 26 Dec 2026 (from SMS)",
+    "ms": 1.9
    }
   },
   {
@@ -629,7 +629,7 @@
     "leak": false,
     "abstained": true,
     "top": null,
-    "ms": 2.1
+    "ms": 1.7
    }
   },
   {
@@ -651,7 +651,7 @@
     "leak": false,
     "abstained": true,
     "top": null,
-    "ms": 2.2
+    "ms": 2.1
    }
   },
   {
@@ -673,7 +673,7 @@
     "leak": false,
     "abstained": true,
     "top": null,
-    "ms": 2.7
+    "ms": 2.5
    }
   },
   {
@@ -694,8 +694,8 @@
     "stale": false,
     "leak": false,
     "abstained": false,
-    "top": "Amazon order 'Noise-cancelling headphones' is out for delivery today, 18 Dec 2026 (from SMS)",
-    "ms": 3.3
+    "top": "Amazon order 'Noise-cancelling headphones' is out for delivery today, 20 Dec 2026 (from SMS)",
+    "ms": 3.2
    }
   }
  ]

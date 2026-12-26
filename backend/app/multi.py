@@ -1,5 +1,5 @@
-"""Several requests in one breath: "open YouTube with Varun Mayya, open GitHub and the calculator, then do 35 times 44
-on it, play his art of delegation video and show me Bangalore to Hyderabad".
+"""Several requests in one breath: "open YouTube with Fireship, open GitHub and the calculator, then do 35 times 44
+on it, play his rust in 100 seconds video and show me Bangalore to Hyderabad".
 
 The model decides WHAT: one quick call rewrites the sentence as short stand-alone commands, in the order they were said.
 Code decides HOW: every command that only opens something (a site, an app) runs at the same time; the commands that
@@ -65,7 +65,7 @@ async def split(text: str) -> list[str]:
 
 
 def _asked_for(cmd: str, said: str) -> bool:
-    """The splitting model sometimes adds steps (18 Dec: "open YouTube", "search Varun Mayya on YouTube", "move Google
+    """The splitting model sometimes adds steps (18 Dec: "open YouTube", "search Fireship on YouTube", "move Google
     Maps to the left" for "side by side"). Code keeps only what the user's own words ask for."""
     c, s = cmd.lower(), said.lower()
     if re.match(r"^\s*(?:search|look up|find)\b", c) and not re.search(r"\b(?:search|look up|find)\b", s):
@@ -96,12 +96,12 @@ def _is_opener(cmd: str) -> bool:
     parts = chain.split(cmd)
     if parts and all(chain.classify(c)["kind"] in ("web", "app") for c in parts):
         return True
-    # "open YouTube with Varun Mayya", "show me directions from A to B": opening or searching something, nothing on screen
+    # "open YouTube with Fireship", "show me directions from A to B": opening or searching something, nothing on screen
     return bool(re.match(r"^\s*(?:open|launch|start|search|look up|show(?: me)?|go to|take me to|directions)\b", cmd, re.I))
 
 
 async def _site_url(cmd: str) -> tuple[str, str] | None:
-    """(url, label) when the command only opens a web page: "open Varun Mayya's YouTube channel", "open Google Maps",
+    """(url, label) when the command only opens a web page: "open Fireship's YouTube channel", "open Google Maps",
     "directions from A to B". None for apps, sums, clicks and typing."""
     from . import chain, instant
     if re.search(r"\b(?:type|write|click|tap|scroll|pause|calc(?:ulator)?)\b", cmd, re.I):

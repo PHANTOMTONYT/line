@@ -32,20 +32,20 @@ def test_more_repeats_only_after_a_recent_command():
 def test_screen_requests_are_told_apart_from_launching_things():
     on = instant.screen_request
     assert on("click this video")
-    assert on("Hey Line, open Varun Mayya channel.")
-    assert on("open the art of delegation video")
+    assert on("Hey Line, open Fireship channel.")
+    assert on("open the rust in 100 seconds video")
     assert on("play the second one")
     assert on("click on subscribe")
     assert not on("open YouTube")
     assert not on("open calculator")
     assert not on("open YouTube and GitHub")
-    assert not on("search Varun Mayya on YouTube")
+    assert not on("search Fireship on YouTube")
     assert not on("open 3 tabs. In the first tab GitHub")
     assert not on("open Google Maps on the top right")
 
 
 def test_named_video_type_into_and_open_file_shapes():
-    assert instant._NAMED_VIDEO.match(instant._norm("play the art of delegation video by Varun Mayya")).groups() == ("art of delegation", "varun mayya")
+    assert instant._NAMED_VIDEO.match(instant._norm("play the rust in 100 seconds video by Fireship")).groups() == ("rust in 100 seconds", "fireship")
     m = instant._TYPE_INTO.match(instant._norm("type hello from Line in Notepad"))
     assert m and m.group(2) == "notepad"
     assert instant._OPEN_FILE.match(instant._norm("open my line demo notes file")).group(1) == "line demo notes"

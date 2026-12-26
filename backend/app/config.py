@@ -70,6 +70,8 @@ class Settings:
 
     # ---- Voice ------------------------------------------------------------
     voice_provider = _env("VOICE_PROVIDER", "sarvam").lower()
+    # Names you say often (a channel, a friend), comma-separated: hints for speech-to-text, and near-misses are mended.
+    speech_names = [n.strip() for n in _env("SPEECH_NAMES").split(",") if n.strip()]
     voice_live_enabled = _bool("VOICE_LIVE_ENABLED", voice_provider != "openai")
     openai_stt_model = _env("OPENAI_STT_MODEL", "gpt-4o-mini-transcribe")
     openai_tts_model = _env("OPENAI_TTS_MODEL", "gpt-4o-mini-tts")

@@ -80,7 +80,7 @@ def _tab_clause(seg: str) -> str:
     if m and (len(m.group(1).split()) > 2 or classify(c)["kind"] == "unknown"):    # "open ChatGPT Skydive use cases" is a search
         return f"search {m.group(1)}"
     if not re.match(r"^(?:open|search|find|look up|show|play|go to|directions?)\b", c, re.I):
-        # No verb: "Varun Mayya on YouTube" is a search on that site, "GitHub" is a site to open.
+        # No verb: "Fireship on YouTube" is a search on that site, "GitHub" is a site to open.
         m = re.match(rf"^(.+?)\s+on\s+(?:the\s+)?({_SITE_WORDS})$", c, re.I)
         if m:
             return f"search {m.group(1)} on {m.group(2).lower()}"
